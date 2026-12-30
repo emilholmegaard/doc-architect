@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-011-ast-first-parsing-strategy
-title: ADR-011: AST-First Parsing Strategy for Code Scanners
+title: "ADR-011: AST-First Parsing Strategy for Code Scanners"
 description: Establishes guidelines for choosing between AST, structured, and regex parsing strategies in DocArchitect scanners
 tags:
   - adr

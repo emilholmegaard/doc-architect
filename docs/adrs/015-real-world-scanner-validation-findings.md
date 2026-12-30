@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-015-real-world-scanner-validation
-title: ADR-015: Real-World Scanner Validation Findings and Remediation Plan
+title: "ADR-015: Real-World Scanner Validation Findings and Remediation Plan"
 description: Analysis of scanner effectiveness against production OSS projects and 3-week remediation plan
 tags:
   - adr
@@ -194,6 +193,7 @@ Enhanced `examples/validate-outputs.sh` with:
 ### Week 1: Critical Bugs (Mon-Fri)
 
 **Monday-Tuesday:** NuGetDependencyScanner (#60)
+
 - Add debug logging to file discovery
 - Verify `.csproj` file pattern matching
 - Test Jackson XML parsing of `<PackageReference>`
@@ -201,6 +201,7 @@ Enhanced `examples/validate-outputs.sh` with:
 - Unit tests for SDK-style projects
 
 **Wednesday-Thursday:** FastAPIScanner (#61)
+
 - Add extensive logging to identify failure point
 - Test regex patterns against actual FastAPI files
 - Support both `@app` and `@router` decorators
@@ -208,6 +209,7 @@ Enhanced `examples/validate-outputs.sh` with:
 - Unit tests for APIRouter pattern
 
 **Friday:** SQLAlchemyScanner (#62)
+
 - Implement `table=True` parameter filtering
 - Parse `Field(foreign_key="...")` for FK relationships
 - Parse `Relationship(back_populates="...")` for navigation
@@ -218,18 +220,21 @@ Enhanced `examples/validate-outputs.sh` with:
 ### Week 2: Partial Failures (Mon-Fri)
 
 **Monday-Tuesday:** AspNetCoreApiScanner (#63)
+
 - Add logging to .NET AST parser
 - Debug OrderController (not working) vs ManageController (working)
 - Fix AST parsing or regex patterns
 - Unit tests for multi-controller detection
 
 **Wednesday:** EntityFrameworkScanner (#64)
+
 - Implement correct PK identification (`[Key]` or "Id" convention only)
 - Fix field type extraction logic
 - Test against eShopOnWeb aggregate entities
 - Unit tests for PK vs regular field distinction
 
 **Thursday-Friday:** MongoEntityScanner (#65)
+
 - Create new scanner class extending `AbstractJavaParserScanner`
 - Copy JpaEntityScanner structure, change `@Entity` → `@Document`
 - Extract collection name from annotation
@@ -241,17 +246,20 @@ Enhanced `examples/validate-outputs.sh` with:
 ### Week 3: Integration & Documentation (Mon-Fri)
 
 **Monday-Tuesday:** Integration Tests
+
 - Add `EndToEndScanningTest` for each OSS project
 - Validate minimum counts and expected content
 - Add to CI/CD pipeline
 
 **Wednesday:** CI/CD Integration
+
 - Update `.github/workflows/real-world-tests.yml`
 - Run validation script in workflow
 - Fail build if validation fails
 - Add results to GitHub Step Summary
 
 **Thursday-Friday:** Documentation
+
 - Update scanner documentation with supported patterns
 - Document known limitations
 - Update CLAUDE.md with Phase 11 completion
@@ -262,24 +270,28 @@ Enhanced `examples/validate-outputs.sh` with:
 The remediation is complete when:
 
 ✅ **All GitHub Issues Closed**
-- #60: NuGet finds ≥15 dependencies in eShopOnWeb
-- #61: FastAPI finds ≥15 endpoints in FastAPI project
-- #62: SQLAlchemy finds 2 entities (not 11) in FastAPI project
-- #63: ASP.NET finds ≥10 endpoints in eShopOnWeb
-- #64: EF Core shows <20% fields as PK in eShopOnWeb
-- #65: MongoDB finds ≥5 entities in PiggyMetrics
+
+- Issue #60: NuGet finds ≥15 dependencies in eShopOnWeb
+- Issue #61: FastAPI finds ≥15 endpoints in FastAPI project
+- Issue #62: SQLAlchemy finds 2 entities (not 11) in FastAPI project
+- Issue #63: ASP.NET finds ≥10 endpoints in eShopOnWeb
+- Issue #64: EF Core shows <20% fields as PK in eShopOnWeb
+- Issue #65: MongoDB finds ≥5 entities in PiggyMetrics
 
 ✅ **Validation Script Passes**
+
 - `examples/validate-outputs.sh` exits with code 0
 - 100% pass rate across ~40 validation checks
 - No critical failures
 
 ✅ **Test Coverage Maintained**
+
 - JaCoCo coverage ≥65% overall (bundle level)
 - All new scanner code has ≥80% coverage
 - Integration tests pass for all 3 OSS projects
 
 ✅ **CI/CD Pipeline Green**
+
 - `real-world-tests.yml` workflow passes
 - Validation job shows 100% pass rate
 - No `continue-on-error` bypasses

@@ -24,19 +24,21 @@ Based on user request, we've added test examples for:
 
 ### 1. Kafka Streams - Java
 
-**File**: [test-kafka-streams-java.sh](../../examples/test-kafka-streams-java.sh)
+**File**: [test-kafka-streams-java.sh](https://github.com/emilholmegaard/doc-architect/blob/main/examples/test-kafka-streams-java.sh)
 
 **Project**: [confluentinc/kafka-streams-examples](https://github.com/confluentinc/kafka-streams-examples)
 
 **Description**: Official Confluent Kafka Streams examples demonstrating real-time stream processing with the Kafka Streams API.
 
 **Contains**:
+
 - WordCountLambdaExample - Classic word count with DSL
 - PageViewRegionExample - Joins between streams
 - MapFunctionLambdaExample - Stream transformations
 - TopArticlesLambdaExample - Aggregations and windowing
 
 **Expected Results**:
+
 - 10+ components (stream processing applications)
 - 20+ Maven dependencies (Kafka Streams, Avro, etc.)
 - 15+ Kafka message flows (topics, streams, KTables)
@@ -44,19 +46,21 @@ Based on user request, we've added test examples for:
 
 ### 2. Kafka Streams - .NET
 
-**File**: [test-kafka-streams-dotnet.sh](../../examples/test-kafka-streams-dotnet.sh)
+**File**: [test-kafka-streams-dotnet.sh](https://github.com/emilholmegaard/doc-architect/blob/main/examples/test-kafka-streams-dotnet.sh)
 
 **Project**: [confluentinc/confluent-kafka-dotnet](https://github.com/confluentinc/confluent-kafka-dotnet)
 
 **Description**: Confluent's official .NET client for Apache Kafka with producer, consumer, and stream processing examples.
 
 **Contains**:
+
 - Consumer - Message consumption with offset management
 - Producer - Async message production
 - ExactlyOnce - Word count with exactly-once semantics
 - AdminClient - Topic and configuration management
 
 **Expected Results**:
+
 - 5+ components (example applications)
 - 10+ NuGet dependencies (Confluent.Kafka, etc.)
 - 8+ Kafka message flows (producers and consumers)
@@ -64,25 +68,28 @@ Based on user request, we've added test examples for:
 
 ### 3. Kafka Streams - Python (Faust)
 
-**File**: [test-kafka-streams-python.sh](../../examples/test-kafka-streams-python.sh)
+**File**: [test-kafka-streams-python.sh](https://github.com/emilholmegaard/doc-architect/blob/main/examples/test-kafka-streams-python.sh)
 
 **Project**: [faust-streaming/faust](https://github.com/faust-streaming/faust)
 
 **Description**: Stream processing library porting Kafka Streams concepts to Python.
 
 **Key Concepts**:
+
 - **Agents** = Stream processors
 - **Topics** = Kafka topics
 - **Tables** = KTables (changelog-backed state)
 - **Records** = Data models
 
 **Contains**:
+
 - @app.agent decorators for stream processors
 - Faust Records for data models
 - Tables for stateful processing
 - Async/await stream processing
 
 **Expected Results**:
+
 - 3+ components (stream processing applications)
 - 15+ Python dependencies (faust-streaming, kafka-python, etc.)
 - 6+ Kafka message flows (agents, topics, tables)
@@ -90,24 +97,27 @@ Based on user request, we've added test examples for:
 
 ### 4. Azure Service Bus / RabbitMQ - eShopOnContainers
 
-**File**: [test-dotnet-eshoponcontainers.sh](../../examples/test-dotnet-eshoponcontainers.sh) (updated)
+**File**: [test-dotnet-eshoponcontainers.sh](https://github.com/emilholmegaard/doc-architect/blob/main/examples/test-dotnet-eshoponcontainers.sh) (updated)
 
 **Project**: [dotnet-architecture/eShopOnContainers](https://github.com/dotnet-architecture/eShopOnContainers)
 
 **Description**: Microsoft's .NET microservices reference architecture with event bus implementation.
 
 **Event Bus Implementation**:
+
 - **Development**: RabbitMQ (EventBusRabbitMQ.cs)
 - **Production**: Azure Service Bus (optional, via configuration)
 - **Pattern**: Publish-Subscribe for loosely coupled microservices
 
 **Integration Events**:
+
 - OrderStatusChangedEvent
 - UserCheckoutAcceptedEvent
 - Product price changes
 - Inventory updates
 
 **Expected Results**:
+
 - 10+ microservices components (Catalog, Basket, Ordering, Identity, etc.)
 - 50+ REST API endpoints
 - 30+ Entity Framework entities
@@ -118,13 +128,14 @@ Based on user request, we've added test examples for:
 
 ### 5. Spring Integration - Enterprise Integration Patterns
 
-**File**: [test-spring-integration.sh](../../examples/test-spring-integration.sh)
+**File**: [test-spring-integration.sh](https://github.com/emilholmegaard/doc-architect/blob/main/examples/test-spring-integration.sh)
 
 **Project**: [spring-projects/spring-integration-samples](https://github.com/spring-projects/spring-integration-samples)
 
 **Description**: Official Spring Integration samples demonstrating Enterprise Integration Patterns (EIP).
 
 **EIP Patterns Implemented**:
+
 - **Message Channel** - Point-to-point and pub-sub channels
 - **Message Router** - Content-based routing
 - **Message Translator** - Data transformation
@@ -133,6 +144,7 @@ Based on user request, we've added test examples for:
 - **Service Activator** - Message endpoint that invokes service
 
 **Integration Adapters**:
+
 - AMQP (RabbitMQ) - examples/basic/amqp/
 - JMS - examples/basic/jms/
 - File - examples/basic/file/
@@ -141,6 +153,7 @@ Based on user request, we've added test examples for:
 - MongoDB - examples/basic/mongodb/
 
 **Expected Results**:
+
 - 30+ components (sample applications and modules)
 - 50+ Maven dependencies (Spring Integration modules)
 - 10+ message flows (JMS, AMQP, Kafka, File, HTTP)
@@ -148,13 +161,14 @@ Based on user request, we've added test examples for:
 
 ### 6. Apache Camel - Route-Based Integration
 
-**File**: [test-apache-camel.sh](../../examples/test-apache-camel.sh)
+**File**: [test-apache-camel.sh](https://github.com/emilholmegaard/doc-architect/blob/main/examples/test-apache-camel.sh)
 
 **Project**: [apache/camel-examples](https://github.com/apache/camel-examples)
 
 **Description**: Official Apache Camel examples demonstrating route-based integration with Enterprise Integration Patterns.
 
 **EIP Patterns Implemented**:
+
 - **Content-Based Router** - Route messages based on content
 - **Message Filter** - Filter messages based on criteria
 - **Splitter** - Split composite messages
@@ -163,6 +177,7 @@ Based on user request, we've added test examples for:
 - **Wire Tap** - Route copy of message to secondary destination
 
 **Integration Components**:
+
 - **Kafka** - camel-kafka examples
 - **RabbitMQ** - camel-rabbitmq examples
 - **JMS/ActiveMQ** - camel-jms examples
@@ -171,11 +186,13 @@ Based on user request, we've added test examples for:
 - **File** - camel-file examples
 
 **Camel DSL**:
+
 - **Java DSL** - Route builders in Java
 - **XML DSL** - Route definitions in XML
 - **YAML DSL** - Route definitions in YAML
 
 **Expected Results**:
+
 - 50+ components (example routes and applications)
 - 100+ Maven dependencies (Camel components)
 - 20+ message flows (Kafka, AMQP, JMS, ActiveMQ)
@@ -225,17 +242,20 @@ bash examples/validate-outputs.sh
 The advanced messaging framework tests are integrated into the test suite in three phases:
 
 **Phase 1**: Messaging Validation (CRITICAL)
+
 - Minimal validation test
 - Kafka Spring Cloud Stream
 - RabbitMQ tutorials
 - Eventuate Tram sagas
 
 **Phase 2**: Advanced Messaging Frameworks (NEW)
+
 - Kafka Streams (Java, .NET, Python)
 - Spring Integration
 - Apache Camel
 
 **Phase 3**: General Project Validation
+
 - All other test projects (PiggyMetrics, eShopOnWeb, etc.)
 
 ## Why These Frameworks?
@@ -302,32 +322,39 @@ These tests validate the following scanner capabilities:
 ### Research Sources
 
 **Kafka Streams Java**:
+
 - [Confluent Kafka Streams Examples](https://github.com/confluentinc/kafka-streams-examples)
 - [Apache Kafka Streams Documentation](https://github.com/apache/kafka)
 
 **Kafka Streams .NET**:
+
 - [Confluent Kafka .NET Client](https://github.com/confluentinc/confluent-kafka-dotnet)
 - [DotNet Stream Processing](https://github.com/confluentinc/DotNetStreamProcessing)
 
 **Kafka Streams Python**:
+
 - [Faust Stream Processing](https://github.com/faust-streaming/faust)
 - [Faust Documentation](https://faust.readthedocs.io/en/latest/)
 
 **Spring Integration**:
+
 - [Spring Integration Samples](https://github.com/spring-projects/spring-integration-samples)
 - [Spring Integration Documentation](https://docs.spring.io/spring-integration/reference/samples.html)
 
 **Apache Camel**:
+
 - [Apache Camel Examples](https://github.com/apache/camel-examples)
 - [Apache Camel Documentation](https://camel.apache.org/manual/examples.html)
 
 **eShopOnContainers**:
+
 - [eShopOnContainers Repository](https://github.com/dotnet-architecture/eShopOnContainers)
 - [Event Bus Implementation](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/multi-container-microservice-net-applications/rabbitmq-event-bus-development-test-environment)
 
 ## Summary
 
 These advanced messaging framework tests:
+
 - ✅ Cover **5 major messaging/integration frameworks**
 - ✅ Span **3 programming languages** (Java, .NET, Python)
 - ✅ Demonstrate **stream processing** patterns

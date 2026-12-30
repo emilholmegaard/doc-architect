@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-XXX-short-title
-title: ADR-XXX: Full Title
+title: "ADR-XXX: Full Title"
 description: Brief one-line summary of the decision
 tags:
   - adr

@@ -1,3 +1,12 @@
+---
+id: extending
+title: Extending DocArchitect
+description: Add custom scanners, generators and renderers
+tags:
+  - development
+  - plugins
+---
+
 # Extending DocArchitect
 
 This guide explains how to extend DocArchitect with custom scanners, generators, and renderers.

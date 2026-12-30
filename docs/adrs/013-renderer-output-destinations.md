@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-013-renderer-output-destinations
-title: ADR-013: Renderer Output Destinations and Configuration Strategy
+title: "ADR-013: Renderer Output Destinations and Configuration Strategy"
 description: SPI-based renderer architecture for flexible output destinations (filesystem, console)
 tags:
   - adr
@@ -33,11 +32,13 @@ After implementing scanners (Phase 3-6) and generators (Phase 7), we need a way 
 4. **Extensibility**: Users should be able to add custom renderers without modifying core code
 
 **Problem drivers:**
+
 - Generators produce `GeneratedOutput` with multiple files, but have no opinion on where/how to output
 - Different use cases require different outputs (CI/CD vs. local development vs. documentation publishing)
 - Hard-coding output destinations in generators would violate Single Responsibility Principle
 
 **Constraints:**
+
 - Must integrate with existing SPI-based architecture (scanners, generators)
 - Must support context-specific configuration via `RenderContext`
 - Must handle I/O errors gracefully
@@ -103,10 +104,12 @@ Implement a **SPI-based renderer architecture** with:
 **Description:** Generators directly write files to filesystem without separate renderer abstraction
 
 **Pros:**
+
 - Simpler initial implementation
 - No additional abstraction layer
 
 **Cons:**
+
 - Violates Single Responsibility Principle (generation + I/O)
 - Cannot support multiple output destinations
 - Hard to test (requires filesystem mocking)
@@ -119,10 +122,12 @@ Implement a **SPI-based renderer architecture** with:
 **Description:** Use Strategy pattern with `RendererFactory` instead of SPI
 
 **Pros:**
+
 - More explicit registration
 - Easier to control renderer lifecycle
 
 **Cons:**
+
 - Requires manual registration in factory
 - Breaks consistency with scanner/generator architecture
 - More boilerplate code
@@ -135,10 +140,12 @@ Implement a **SPI-based renderer architecture** with:
 **Description:** Use Builder pattern instead of `RenderContext` record
 
 **Pros:**
+
 - More IDE-friendly API
 - Explicit validation in builder
 
 **Cons:**
+
 - More boilerplate code
 - Mutable during construction
 - Overkill for simple configuration container
@@ -151,10 +158,12 @@ Implement a **SPI-based renderer architecture** with:
 **Description:** Use annotations (@RenderTo, @OutputDirectory) for configuration
 
 **Pros:**
+
 - Declarative configuration
 - Compile-time validation (if using annotation processors)
 
 **Cons:**
+
 - Requires runtime annotation processing
 - Less flexible for dynamic configuration
 - Overkill for simple settings map

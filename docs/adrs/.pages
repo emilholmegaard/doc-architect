@@ -1,5 +1,4 @@
 title: Architecture Decision Records
-collapse_single_pages: true
-arrange:
-  - TEMPLATE.md
+nav:
   - ...
+  - ADR Template: TEMPLATE.md

@@ -1,3 +1,11 @@
+---
+id: claude-development-guide
+title: Claude Development Guide
+description: Development guidelines for working on DocArchitect with Claude
+tags:
+  - development
+---
+
 # CLAUDE.md – Development Guidelines
 
 ## Tech Stack
@@ -215,7 +223,7 @@ act pull_request -j build
 act pull_request -n
 ```
 
-See [LOCAL_CI_TESTING.md](LOCAL_CI_TESTING.md) for detailed instructions.
+See [Local CI Testing](local-ci-testing.md) for detailed instructions.
 
 ---
 

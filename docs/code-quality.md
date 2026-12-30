@@ -1,13 +1,18 @@
+---
+id: code-quality
+title: Code Quality Reports
+description: Weekly code quality reports made with Sokrates
+tags:
+  - quality
+---
+
 # Code Quality Reports
 
 DocArchitect uses automated code analysis to maintain high code quality and provide visibility into the codebase's health. Weekly analysis reports are generated using [Sokrates](https://github.com/zeljkoobrenovic/sokrates), a comprehensive code analysis tool that provides deep insights into code structure, complexity, and evolution.
 
 ## Accessing Reports
 
-The latest code quality reports are available at:
-
-- **[Latest Report](../sokrates/latest/html/)** - Current week's analysis
-- **[Report Archive](../sokrates/archive/)** - Historical reports (last 4 weeks)
+See the **[latest report](../sokrates/latest/html/)**.
 
 ## What's Analyzed
 
@@ -43,7 +48,7 @@ Sokrates provides detailed insights into various aspects of the codebase:
 Reports are generated automatically:
 
 - **Frequency**: Every Monday at 2:00 AM UTC
-- **Retention**: Last 4 weeks of reports are kept in the archive
+- **Retention**: Each report is kept for 90 days as a workflow artifact
 - **Update Time**: Reports typically take 5-10 minutes to generate
 
 You can also trigger a manual report generation by navigating to the [Sokrates Analysis workflow](https://github.com/emilholmegaard/doc-architect/actions/workflows/sokrates-analysis.yml) and clicking "Run workflow".

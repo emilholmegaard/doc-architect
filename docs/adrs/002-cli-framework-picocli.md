@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-002-cli-framework-picocli
-title: ADR-002: CLI Framework - Picocli
+title: "ADR-002: CLI Framework - Picocli"
 description: Choose Picocli as the command-line framework for DocArchitect
 tags:
   - adr
@@ -9,6 +8,7 @@ tags:
   - cli
   - picocli
 ---
+
 # ADR-002: CLI Framework - Picocli
 
 | Property | Value |
@@ -92,10 +92,12 @@ Picocli offers declarative annotations, subcommand support, rich help text, and 
 ### JCommander
 
 **Pros:**
+
 - Simpler API for basic use cases
 - Smaller library footprint
 
 **Cons:**
+
 - Limited subcommand support
 - No annotation processing
 - No native-image support
@@ -104,10 +106,12 @@ Picocli offers declarative annotations, subcommand support, rich help text, and 
 ### Apache Commons CLI
 
 **Pros:**
+
 - Lightweight
 - Standard Apache library
 
 **Cons:**
+
 - Low-level API (manual parsing)
 - No subcommand support
 - Poor help formatting
@@ -116,11 +120,13 @@ Picocli offers declarative annotations, subcommand support, rich help text, and 
 ### Spring Shell
 
 **Pros:**
+
 - Interactive shell mode
 - Extensive validation support
 - Tab completion
 
 **Cons:**
+
 - Heavy Spring Framework dependency
 - Overkill for batch CLI operations
 - Slower startup time
@@ -129,11 +135,13 @@ Picocli offers declarative annotations, subcommand support, rich help text, and 
 ### Clikt (Kotlin)
 
 **Pros:**
+
 - Modern Kotlin DSL
 - Excellent type safety
 - Clean API
 
 **Cons:**
+
 - Requires Kotlin dependency
 - Project is Java-first
 - Less mature than Picocli

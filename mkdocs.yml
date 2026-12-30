@@ -5,6 +5,10 @@ repo_url: 'https://github.com/emilholmegaard/doc-architect'
 repo_name: 'emilholmegaard/doc-architect'
 edit_uri: 'edit/main/docs/'
 
+# Describes the docs folder on GitHub, and would conflict with index.md
+exclude_docs: |
+  /README.md
+
 plugins:
   - search:
       lang: en
@@ -12,7 +16,9 @@ plugins:
   - awesome-pages:
       collapse_single_pages: false
       strict: false
-  - techdocs-core
+  - techdocs-core:
+      # The default search plugin doesn't work with the Material theme
+      use_material_search: true
 
 theme:
   name: material

@@ -1,3 +1,12 @@
+---
+id: local-ci-testing
+title: Local CI Testing with Act
+description: Run the GitHub Actions workflows locally
+tags:
+  - ci-cd
+  - testing
+---
+
 # Local CI Testing with Act
 
 This guide explains how to test GitHub Actions workflows locally before pushing to GitHub.

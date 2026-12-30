@@ -1,19 +1,28 @@
 ---
+id: adr-019-build-performance-optimization
+title: "ADR-019: Build Performance Optimization"
+description: Shorten the build of the core module
+tags:
+  - adr
+  - build
+  - performance
 status: accepted
 date: 2025-12-29
 decision-makers: System Architecture Team
 ---
 
-# ADR 019: Build Performance Optimization
+# ADR-019: Build Performance Optimization
 
 ## Context
 
 The doc-architect-core module build time was approximately 77 seconds for `mvn clean verify`, which impacts:
+
 - Developer productivity during local development
 - CI/CD pipeline efficiency
 - Rapid iteration cycles during development
 
 The baseline measurements (December 2025):
+
 - Build time: 1:17 min (77 seconds)
 - Test count: 998 tests
 - Test execution time: ~25 seconds
@@ -110,14 +119,17 @@ We evaluated:
 ## Results
 
 **Baseline** (before optimizations):
+
 - Build time: 1:17 min (77 seconds)
 
 **Optimized** (after optimizations):
+
 - Build time: 1:12 min (72 seconds)
 
 **Improvement**: 5 seconds saved (~6.5% faster)
 
 **Additional Benefits**:
+
 - Eliminated ArchUnit Java 21 warnings
 - Cleaner build output
 - Faster incremental builds (when not using `clean`)
@@ -171,11 +183,13 @@ We evaluated:
 ## Notes
 
 The 6.5% improvement is modest because the build was already well-optimized:
+
 - Fast unit tests (998 tests in ~25s)
 - Efficient quality gates
 - Good separation of concerns
 
 Further improvements would require:
+
 1. CI/CD-level caching (GitHub Actions)
 2. Selective test execution based on changed files
 3. Module-level build parallelization (Maven reactor)

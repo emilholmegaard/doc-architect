@@ -140,6 +140,7 @@ docker pull ghcr.io/emilholmegaard/doc-architect:latest
 ### Semantic Versioning
 
 Images are tagged with:
+
 - Branch names (e.g., `main`, `develop`)
 - PR numbers (e.g., `pr-42`)
 - Git SHA (e.g., `sha-a1b2c3d`)
@@ -230,5 +231,6 @@ scanners:
 ## Support
 
 For issues or questions:
+
 - GitHub Issues: https://github.com/emilholmegaard/doc-architect/issues
 - Documentation: https://emilholmegaard.github.io/doc-architect

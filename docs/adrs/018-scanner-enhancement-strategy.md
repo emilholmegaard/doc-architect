@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-018-scanner-enhancement-strategy
-title: ADR-018: Scanner Enhancement Strategy for Complete Architecture Extraction
+title: "ADR-018: Scanner Enhancement Strategy for Complete Architecture Extraction"
 description: Comprehensive strategy to address critical gaps in scanner coverage based on real-world test suite analysis
 tags:
   - adr
@@ -30,18 +29,21 @@ After running the comprehensive test suite (`run-all-tests.sh`) against 14 real-
 ### Critical Findings
 
 **1. Message Flows: 100% Failure Rate**
+
 - **ALL 14 projects** reported 0 message flows
 - Despite having KafkaScanner and RabbitMQScanner implemented
 - PiggyMetrics explicitly uses RabbitMQ but scanner found nothing
 - Indicates either bugs in existing scanners or missing patterns
 
 **2. Relationships: 78% Missing**
+
 - Only 3 out of 14 projects (21%) found relationships
 - Projects with relationships: Keycloak (71), FastAPI (1), Saleor (10)
 - All relationships came from ORM scanners (JPA, SQLAlchemy, Django)
 - **Zero service-to-service relationships** detected across all microservice projects
 
 **3. Components: Severe Under-Extraction**
+
 - Monoliths showing 0-1 components when expected 3-8 logical components
 - Examples:
   - eShopOnWeb: 1 component (expected 4-5 projects)
@@ -50,6 +52,7 @@ After running the comprehensive test suite (`run-all-tests.sh`) against 14 real-
   - Umbraco: 1 component (expected 10+ modules)
 
 **4. API Coverage Gaps by Technology**
+
 - **Go**: 0 endpoints across Gitea (expected 100+), Mattermost (expected 200+)
 - **Ruby**: GitLab found 70 GraphQL ops but 0 REST endpoints (expected 500+)
 - **.NET**: Umbraco found 1 endpoint (expected 50+), eShopOnWeb found 6 (expected 15+)
@@ -58,6 +61,7 @@ After running the comprehensive test suite (`run-all-tests.sh`) against 14 real-
 ### Business Impact
 
 Without complete architecture extraction, DocArchitect cannot:
+
 - Generate accurate C4 diagrams for microservices
 - Identify service-to-service dependencies
 - Map message flows in event-driven architectures
@@ -112,21 +116,25 @@ We will implement a **phased enhancement strategy** addressing gaps in order of 
 ### Why This Approach?
 
 **1. Fix Before Extend**
+
 - Existing scanners returning 0 results indicates bugs, not missing features
 - Debugging message flow scanners is lower effort than building new ones
 - Proves the architecture works before expanding
 
 **2. Cross-Cutting Before Language-Specific**
+
 - Component and relationship extraction benefits ALL technologies
 - Service-to-service relationships are critical for microservices
 - Higher ROI than individual language scanners
 
 **3. Data-Driven Prioritization**
+
 - Based on real-world test results, not assumptions
 - Addresses gaps in actual enterprise projects (Keycloak, GitLab, etc.)
 - Focuses on missing capabilities, not nice-to-haves
 
 **4. Incremental Value Delivery**
+
 - Each phase delivers measurable improvements
 - Can validate strategy before full commitment
 - Allows course correction based on feedback
@@ -140,10 +148,12 @@ We will implement a **phased enhancement strategy** addressing gaps in order of 
 **Description:** Implement all 25+ missing scanners identified in gap analysis
 
 **Pros:**
+
 - Comprehensive coverage immediately
 - Parallelizable work
 
 **Cons:**
+
 - Doesn't address bugs in existing scanners
 - High effort before any value delivery
 - May build scanners for rarely-used features
@@ -155,10 +165,12 @@ We will implement a **phased enhancement strategy** addressing gaps in order of 
 **Description:** Solve the 100% failure rate in message flow detection
 
 **Pros:**
+
 - Addresses most critical gap
 - Clear success metric (0 → N message flows)
 
 **Cons:**
+
 - Ignores component and relationship gaps
 - Doesn't help Go/Ruby projects with no message flow scanners
 
@@ -169,10 +181,12 @@ We will implement a **phased enhancement strategy** addressing gaps in order of 
 **Description:** Complete all scanners for one language before moving to next
 
 **Pros:**
+
 - Each language becomes "fully supported"
 - Marketing value ("complete Go support")
 
 **Cons:**
+
 - Lower ROI - some languages used in 1-2 test projects
 - Delays cross-cutting features that benefit all languages
 
@@ -216,6 +230,7 @@ We will implement a **phased enhancement strategy** addressing gaps in order of 
 ```
 
 **Actions:**
+
 1. Add debug logging for file pre-filtering
 2. Log which files are scanned vs. skipped
 3. Check if import detection is too strict
@@ -268,6 +283,7 @@ components:
 ```
 
 **Implementation:**
+
 1. Create `ComponentExtractionStrategy` interface
 2. Implement: `BuildFileStrategy`, `FrameworkStrategy`, `PackageGroupingStrategy`
 3. Combine strategies in `HybridComponentExtractor`
@@ -327,6 +343,7 @@ Expected outputs:
 ```
 
 **Success Criteria:**
+
 - Each phase must improve at least 50% of failing test expectations
 - No regression in existing passing tests
 - Coverage remains ≥80% for new code
@@ -338,21 +355,25 @@ Expected outputs:
 ### Architecture Principles
 
 **Plugin Architecture (ADR-001):**
+
 - All new scanners implement `Scanner` SPI
 - Registered via `META-INF/services`
 - Independently testable
 
 **AST-First Parsing (ADR-011):**
+
 - HTTP client scanners use AST parsing (JavaParser, Python AST, etc.)
 - Framework component scanners leverage existing AST parsers
 - Avoid regex for complex patterns
 
 **Pre-Filtering (ADR-016):**
+
 - All scanners implement `shouldScanFile()`
 - Import-based detection before AST parsing
 - Debug logging for pre-filter decisions
 
 **Configuration-Driven (ADR-017):**
+
 - Component extraction strategy configurable
 - Scanner-specific settings in YAML
 - Opt-in for expensive scanners
@@ -373,11 +394,13 @@ Expected outputs:
 ### Performance
 
 **Current Performance (from console):**
+
 - Keycloak: Parsed 1876/7279 Java files (25%) in ~90 seconds
 - GitLab: Scanned 33 Gemfiles in ~165 seconds (Ruby gems expensive)
 - eShopOnWeb: Parsed 38/254 C# files in ~8 seconds
 
 **Performance Goals:**
+
 - Pre-filtering should eliminate ≥70% of files
 - Parallel parsing for independent scanners
 - Scanner execution <5 minutes for projects <10k files
@@ -388,7 +411,7 @@ Expected outputs:
 
 - Console Output Analysis: `console-out.txt` (1249 lines from 14 projects)
 - Test Suite: `examples/run-all-tests.sh`
-- Scanner Architecture: [doc-architect-core/src/main/java/com/docarchitect/core/scanner](../../doc-architect-core/src/main/java/com/docarchitect/core/scanner)
+- Scanner Architecture: [doc-architect-core/src/main/java/com/docarchitect/core/scanner](https://github.com/emilholmegaard/doc-architect/tree/main/doc-architect-core/src/main/java/com/docarchitect/core/scanner)
 - ADR-011: AST-First Parsing Strategy
 - ADR-015: Real-World Scanner Validation Findings
 - ADR-016: Import-Based Scanner Pre-Filtering

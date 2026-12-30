@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-012
-title: ADR-012: Local CI Testing with Act
+title: "ADR-012: Local CI Testing with Act"
 description: Use Act (nektos/act) to test GitHub Actions workflows locally before pushing to GitHub
 tags:
   - adr
@@ -10,6 +9,7 @@ tags:
   - testing
   - github-actions
 ---
+
 # ADR-012: Local CI Testing with Act
 
 | Property | Value |

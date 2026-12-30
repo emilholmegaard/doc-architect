@@ -36,6 +36,7 @@ public static String buildFullyQualifiedName(String packageName, String classNam
 ```
 
 **Benefits:**
+
 - ✅ Patterns compiled once (performance)
 - ✅ Consistent extraction logic
 - ✅ Single source of truth
@@ -54,6 +55,7 @@ private static final Pattern GET_MAPPING_PATTERN =
 ```
 
 **Benefits:**
+
 - ✅ No magic strings
 - ✅ Compile-time pattern validation
 - ✅ Pattern reuse across invocations
@@ -317,6 +319,7 @@ Before committing scanner fallback implementation:
 ## Example: Complete Scanner Refactoring
 
 See `SpringRestApiScanner.java` for the gold standard implementation:
+
 - Lines 103-109: Pattern constants
 - Lines 273-310: extractEndpointsFromAST() (Tier 1)
 - Lines 326-367: createFallbackStrategy() (Tier 2)

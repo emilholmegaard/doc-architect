@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-008
-title: ADR-008: Adopt ADR for Architectural Decisions
+title: "ADR-008: Adopt ADR for Architectural Decisions"
 description: Decision to adopt Architecture Decision Records for documenting architectural decisions
 tags:
   - adr
@@ -9,6 +8,7 @@ tags:
   - documentation
   - process
 ---
+
 # ADR-008: Adopt ADR for Architectural Decisions
 
 | Property | Value |

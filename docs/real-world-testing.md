@@ -1,3 +1,11 @@
+---
+id: real-world-testing
+title: Real-World Project Testing
+description: Test DocArchitect with open source projects
+tags:
+  - testing
+---
+
 # Real-World Project Testing
 
 This guide explains how to test DocArchitect against real-world open source projects to validate scanner accuracy and output quality.
@@ -541,7 +549,7 @@ For issues with real-world testing:
 
 ---
 
-# Doc-Architect Maturity Assessment
+## Doc-Architect Maturity Assessment
 
 **Date:** 2025-12-30
 **Version:** 1.0.0-SNAPSHOT
@@ -549,13 +557,13 @@ For issues with real-world testing:
 
 ---
 
-## Executive Summary
+### Executive Summary
 
 **Overall Maturity: EARLY STAGE (MVP+)** ⚠️
 
 Doc-Architect shows **strong potential** but has **significant gaps** that prevent it from being production-ready for architecture governance. The tool excels with certain project types but struggles with others.
 
-### Success Rate by Technology
+#### Success Rate by Technology
 
 | Technology | Success Rate | Best Example | Worst Example |
 |------------|--------------|--------------|---------------|
@@ -569,9 +577,9 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## Key Findings
+### Key Findings
 
-### ✅ What Works Well
+#### ✅ What Works Well
 
 1. **Large-Scale .NET Projects** (Stellar Performance)
    - Umbraco: 240 endpoints, 27 entities
@@ -594,7 +602,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
    - Kafka examples: 4-8 flows
    - **Why:** Annotation-based scanners work well when patterns are clear
 
-### ❌ What Doesn't Work
+#### ❌ What Doesn't Work
 
 1. **Python Projects** (Critical Gap)
    - FastAPI found **23 endpoints** but config issue prevented output
@@ -631,9 +639,9 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## Detailed Problem Analysis
+### Detailed Problem Analysis
 
-### Problem 1: Parser Success Rates Too Low
+#### Problem 1: Parser Success Rates Too Low
 
 **Evidence:**
 
@@ -658,7 +666,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
    - When AST parsing fails, no regex/heuristic fallback
    - All-or-nothing approach loses partial data
 
-### Problem 2: Path Resolution Issues
+#### Problem 2: Path Resolution Issues
 
 **Evidence:**
 
@@ -676,7 +684,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
    - Monorepo projects (GitLab, Mattermost) have nested structure
    - Scanner doesn't traverse submodules correctly
 
-### Problem 3: Technology-Specific Gaps
+#### Problem 3: Technology-Specific Gaps
 
 | Technology | Gap | Example |
 |------------|-----|---------|
@@ -687,7 +695,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 | **OSGi** | No OSGi bundle scanner | openHAB: 0 |
 | **gRPC** | No protobuf → service scanner | Missing in all projects |
 
-### Problem 4: Configuration Complexity
+#### Problem 4: Configuration Complexity
 
 **Evidence:**
 
@@ -699,9 +707,9 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## Can Doc-Architect Support Architecture Governance?
+### Can Doc-Architect Support Architecture Governance?
 
-### Current State: **NOT READY** ⚠️
+#### Current State: **NOT READY** ⚠️
 
 **For Portfolio Governance (Multiple Projects):**
 
@@ -724,7 +732,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## Maturity Scorecard
+### Maturity Scorecard
 
 | Capability | Score | Evidence |
 |------------|-------|----------|
@@ -744,9 +752,9 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## What You Need to Do to Improve
+### What You Need to Do to Improve
 
-### Priority 1: Fix Parser Robustness (CRITICAL)
+#### Priority 1: Fix Parser Robustness (CRITICAL)
 
 **Goal:** Increase parse success from 25% to >80%
 
@@ -788,7 +796,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
    #     └─ Top errors: Java 21 records (45), Lombok (23), Kotlin (21)
    ```
 
-### Priority 2: Fix Technology Gaps (HIGH)
+#### Priority 2: Fix Technology Gaps (HIGH)
 
 1. **Python FastAPI/Django**
    - Fix path resolution (support `backend/app` structure)
@@ -807,7 +815,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
    - Protobuf scanner already exists
    - Add gRPC service implementation scanner
 
-### Priority 3: Improve Configuration UX (MEDIUM)
+#### Priority 3: Improve Configuration UX (MEDIUM)
 
 1. **Auto-detect project type**
 
@@ -836,7 +844,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
    # ❌ Path 'backend/app' not found
    ```
 
-### Priority 4: Add Quality Metrics (MEDIUM)
+#### Priority 4: Add Quality Metrics (MEDIUM)
 
 **Goal:** Users trust the output
 
@@ -859,7 +867,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 - ⚠️  Kafka Streams topology incomplete (missing 3 KTables)
 ```
 
-### Priority 5: Expand Test Coverage (MEDIUM)
+#### Priority 5: Expand Test Coverage (MEDIUM)
 
 **Current:** 21 projects tested, 8 succeed (38%)
 
@@ -875,9 +883,9 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## Recommended Roadmap
+### Recommended Roadmap
 
-### Phase 1: Stabilization (1-2 months)
+#### Phase 1: Stabilization (1-2 months)
 
 **Goal:** Bring success rate from 38% to 70%
 
@@ -889,7 +897,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 **Outcome:** Existing 21 tests → 15+ succeed
 
-### Phase 2: Technology Expansion (2-3 months)
+#### Phase 2: Technology Expansion (2-3 months)
 
 **Goal:** Cover 90% of modern architectures
 
@@ -901,7 +909,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 **Outcome:** New tests for Kafka, gRPC, Django → succeed
 
-### Phase 3: Governance Features (2-3 months)
+#### Phase 3: Governance Features (2-3 months)
 
 **Goal:** Production-ready for architecture governance
 
@@ -913,7 +921,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 **Outcome:** Ready for portfolio governance
 
-### Phase 4: Enterprise Features (3-4 months)
+#### Phase 4: Enterprise Features (3-4 months)
 
 **Goal:** Enterprise architecture management
 
@@ -925,9 +933,9 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## Honest Assessment
+### Honest Assessment
 
-### Is Doc-Architect Useful Today?
+#### Is Doc-Architect Useful Today?
 
 **YES, IF:**
 
@@ -945,7 +953,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 - ❌ You can't afford to verify every finding manually
 - ❌ You need production-ready governance tooling today
 
-### Can It Become Production-Ready?
+#### Can It Become Production-Ready?
 
 **YES**, with 6-12 months of focused development:
 
@@ -964,9 +972,9 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## Recommendations
+### Recommendations
 
-### For You (Project Owner)
+#### For You (Project Owner)
 
 1. **Short-term (Next 2 weeks):**
    - Fix the parser robustness issues (Priority 1)
@@ -983,7 +991,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
    - Expand to full polyglot support
    - Build enterprise integrations
 
-### For Potential Users
+#### For Potential Users
 
 **Use Doc-Architect NOW if:**
 
@@ -999,7 +1007,7 @@ Doc-Architect shows **strong potential** but has **significant gaps** that preve
 
 ---
 
-## Conclusion
+### Conclusion
 
 Doc-Architect is an **impressive MVP** with **strong potential** but **not production-ready** for comprehensive architecture governance.
 
