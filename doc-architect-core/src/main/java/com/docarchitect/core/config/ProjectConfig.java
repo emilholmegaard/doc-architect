@@ -213,12 +213,41 @@ public record ProjectConfig(
      *
      * @param defaultGenerator default generator ID
      * @param enabled list of enabled generator IDs
+     * @param mermaid settings of the Mermaid generator
+     * @param markdown settings of the Markdown generator
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record GeneratorConfigSettings(
         @JsonProperty("default") String defaultGenerator,
-        @JsonProperty("enabled") List<String> enabled
-    ) {}
+        @JsonProperty("enabled") List<String> enabled,
+        @JsonProperty("mermaid") Map<String, Object> mermaid,
+        @JsonProperty("markdown") Map<String, Object> markdown
+    ) {
+        /**
+         * Creates a configuration with the default settings for each generator.
+         *
+         * @param defaultGenerator default generator ID
+         * @param enabled list of enabled generator IDs
+         */
+        public GeneratorConfigSettings(String defaultGenerator, List<String> enabled) {
+            this(defaultGenerator, enabled, null, null);
+        }
+
+        /**
+         * Returns the settings of a generator.
+         *
+         * @param generatorId ID of the generator
+         * @return settings, empty if there are none
+         */
+        public Map<String, Object> settingsOf(String generatorId) {
+            Map<String, Object> settings = switch (generatorId) {
+                case "mermaid" -> mermaid;
+                case "markdown" -> markdown;
+                default -> null;
+            };
+            return settings == null ? Map.of() : settings;
+        }
+    }
 
     /**
      * Output configuration.
@@ -235,7 +264,7 @@ public record ProjectConfig(
         @JsonProperty("generateIndex") Boolean generateIndex,
         @JsonProperty("layout") String layout,
         @JsonProperty("json") ExportConfig json,
-        @JsonProperty("openapi") ExportConfig openapi
+        @JsonProperty("openapi") OpenApiConfig openapi
     ) {
         /**
          * Creates an output configuration with default layout and exports.
@@ -258,5 +287,23 @@ public record ProjectConfig(
     public record ExportConfig(
         @JsonProperty("enabled") Boolean enabled,
         @JsonProperty("path") String path
+    ) {}
+
+    /**
+     * Configuration of the OpenAPI export.
+     *
+     * @param enabled whether to write the export (default: false)
+     * @param path file path relative to the output directory; null means the default path
+     * @param title title of the API; null means the project name
+     * @param version version of the API; null means the project version
+     * @param description description of the API
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record OpenApiConfig(
+        @JsonProperty("enabled") Boolean enabled,
+        @JsonProperty("path") String path,
+        @JsonProperty("title") String title,
+        @JsonProperty("version") String version,
+        @JsonProperty("description") String description
     ) {}
 }

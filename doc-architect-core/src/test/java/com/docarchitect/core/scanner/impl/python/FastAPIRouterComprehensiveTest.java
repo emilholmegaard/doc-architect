@@ -199,7 +199,7 @@ class FastAPIRouterComprehensiveTest extends ScannerTestBase {
         ApiEndpoint endpoint = result.apiEndpoints().get(0);
         assertThat(endpoint.type()).isEqualTo(ApiType.REST);
         assertThat(endpoint.method()).isEqualTo("GET");
-        assertThat(endpoint.path()).isEqualTo("/");
+        assertThat(endpoint.path()).isEqualTo("/items/");
     }
 
     @Test

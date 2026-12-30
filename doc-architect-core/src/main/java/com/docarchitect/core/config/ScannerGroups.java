@@ -33,6 +33,7 @@ public final class ScannerGroups {
             "maven-dependencies",
             "gradle-dependencies",
             "java-package-dependencies",
+            "java-api-schemas",
             "spring-components",
             "spring-rest-api",
             "jaxrs-api",
@@ -49,6 +50,7 @@ public final class ScannerGroups {
         Map.entry("python", List.of(
             "pip-poetry-dependencies",
             "python-package-dependencies",
+            "python-api-schemas",
             "django-apps",
             "django-orm",
             "fastapi-rest",
@@ -62,6 +64,7 @@ public final class ScannerGroups {
         Map.entry("dotnet", List.of(
             "nuget-dependencies",
             "dotnet-namespace-dependencies",
+            "dotnet-api-schemas",
             "dotnet-solution",
             "aspnetcore-rest",
             "entity-framework",

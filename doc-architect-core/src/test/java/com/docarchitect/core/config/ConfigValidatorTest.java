@@ -62,4 +62,24 @@ class ConfigValidatorTest {
         assertThat(validate("a: [")).hasSize(1);
         assertThat(validate("")).hasSize(1);
     }
+
+    @Test
+    void validate_checksGeneratorSettings() throws IOException {
+        assertThat(validate("""
+            generators:
+              mermaid:
+                externalNodes: {enabled: true, defaultName: Partner, nameFromPath: false}
+                restEventFlows: {style: thick, includeHttpMethod: false}
+                crudPatterns: {enabled: true, style: solid, showSelfLoops: false}
+              markdown:
+                crudPatterns: {enabled: false}
+            """)).isEmpty();
+        assertThat(validate("""
+            generators:
+              mermaid:
+                externalNodes: false
+                restEventFlows: {style: wavy, colour: red}
+                crudPatterns: {enabled: "no"}
+            """)).hasSize(4);
+    }
 }

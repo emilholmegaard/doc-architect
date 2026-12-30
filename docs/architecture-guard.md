@@ -17,9 +17,9 @@ A pull request can change the architecture without anybody noticing, especially 
 
 | Severity | Changes |
 |----------|---------|
-| Breaking | Removed projects, endpoints, tables, columns and message flows. Changed column types, primary keys, request, response and message types. Columns that become required |
+| Breaking | Removed projects, endpoints, tables, columns and message flows. Changed column types, primary keys, request, response and message types. Columns that become required. Fields that API types lose, or that change type or become required, and removed enum values |
 | Significant | New dependencies between existing packages. New or removed internal dependencies, service calls, external dependencies and foreign keys. New circular dependencies. Major version updates. New projects, tables, message flows and required columns. Columns that become optional |
-| Minor | Dependencies of new packages, removed package dependencies, new endpoints and optional columns, minor version updates, test dependencies, and classes such as Spring services |
+| Minor | Dependencies of new packages, removed package dependencies, new endpoints, new API types, new optional columns and fields, new enum values, minor version updates, test dependencies, and classes such as Spring services |
 
 `--fail-on significant` makes the command fail if there are changes of that severity or higher.
 
@@ -61,6 +61,7 @@ looks like a change. In Docker, Python projects are named after the mounted dire
 
 ## Limits
 
+- Fields of API types are read for Java, C# and Python. See [ADR-022](adrs/022-api-schemas.md).
 - Dependencies between packages come from imports in Java, Python, C#, Go and JavaScript/TypeScript. What a dependency
   injection container or reflection connects at runtime isn't found. See [ADR-021](adrs/021-package-level-dependencies.md).
 - Build files are read as text and not executed, so dependencies that a build script calculates are missing.

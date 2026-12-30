@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -20,16 +21,26 @@ import java.util.TreeSet;
  */
 public final class ConfigValidator {
 
-    private static final Map<String, Set<String>> KNOWN_KEYS = Map.of(
-        "", Set.of("project", "repositories", "scanners", "generators", "output"),
-        "project", Set.of("name", "version", "description"),
-        "repositories", Set.of("name", "path"),
-        "scanners", Set.of("mode", "enabled", "groups", "config", "includeTestCode", "testCodePatterns"),
-        "generators", Set.of("default", "enabled"),
-        "output", Set.of("directory", "generateIndex", "layout", "json", "openapi"),
-        "output.json", Set.of("enabled", "path"),
-        "output.openapi", Set.of("enabled", "path")
+    private static final Map<String, Set<String>> KNOWN_KEYS = Map.ofEntries(
+        Map.entry("", Set.of("project", "repositories", "scanners", "generators", "output")),
+        Map.entry("project", Set.of("name", "version", "description")),
+        Map.entry("repositories", Set.of("name", "path")),
+        Map.entry("scanners", Set.of("mode", "enabled", "groups", "config", "includeTestCode", "testCodePatterns")),
+        Map.entry("generators", Set.of("default", "enabled", "mermaid", "markdown")),
+        Map.entry("generators.mermaid", Set.of("externalNodes", "restEventFlows", "crudPatterns")),
+        Map.entry("generators.mermaid.externalNodes", Set.of("enabled", "defaultName", "nameFromPath")),
+        Map.entry("generators.mermaid.restEventFlows", Set.of("enabled", "style", "includeHttpMethod")),
+        Map.entry("generators.mermaid.crudPatterns", Set.of("enabled", "style", "showSelfLoops")),
+        Map.entry("generators.markdown", Set.of("externalNodes", "restEventFlows", "crudPatterns")),
+        Map.entry("generators.markdown.externalNodes", Set.of("enabled", "defaultName", "nameFromPath")),
+        Map.entry("generators.markdown.restEventFlows", Set.of("enabled")),
+        Map.entry("generators.markdown.crudPatterns", Set.of("enabled", "showSelfLoops")),
+        Map.entry("output", Set.of("directory", "generateIndex", "layout", "json", "openapi")),
+        Map.entry("output.json", Set.of("enabled", "path")),
+        Map.entry("output.openapi", Set.of("enabled", "path", "title", "version", "description"))
     );
+    private static final Set<String> SWITCHES = Set.of("enabled", "nameFromPath", "includeHttpMethod", "showSelfLoops");
+    private static final Set<String> LINE_STYLES = Set.of("solid", "dashed", "dotted", "thick");
 
     private ConfigValidator() {
         // Utility class
@@ -104,10 +115,23 @@ public final class ConfigValidator {
             String path = section.isEmpty() ? entry.getKey() : section + "." + entry.getKey();
             if (known.contains(entry.getKey())) {
                 checkKeys(entry.getValue(), path, problems);
+                if (section.startsWith("generators.")) {
+                    checkGeneratorSetting(entry.getKey(), entry.getValue(), path, problems);
+                }
             } else {
                 problems.add("Unknown setting: " + path);
             }
         });
+    }
+
+    private static void checkGeneratorSetting(String name, JsonNode value, String path, List<String> problems) {
+        if (SWITCHES.contains(name) && !value.isBoolean()) {
+            problems.add(path + ": use true or false, not '" + value.asText() + "'");
+        } else if (name.equals("style") && !LINE_STYLES.contains(value.asText().toLowerCase(Locale.ROOT))) {
+            problems.add(path + ": unknown value '" + value.asText() + "', use one of " + new TreeSet<>(LINE_STYLES));
+        } else if (KNOWN_KEYS.containsKey(path) && !value.isObject()) {
+            problems.add(path + ": expected settings such as 'enabled: true'");
+        }
     }
 
     private static void checkValues(String setting, List<String> values, Set<String> known, List<String> problems) {

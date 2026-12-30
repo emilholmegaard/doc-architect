@@ -15,6 +15,7 @@ import java.util.Objects;
  * @param messageFlows discovered message flows
  * @param dataEntities discovered data entities
  * @param relationships discovered relationships
+ * @param apiSchemas types that API endpoints receive and return
  * @param warnings non-fatal issues encountered during scanning
  * @param errors fatal errors that prevented complete scanning
  * @param statistics parsing statistics (files scanned, success rates, errors)
@@ -28,6 +29,7 @@ public record ScanResult(
     List<MessageFlow> messageFlows,
     List<DataEntity> dataEntities,
     List<Relationship> relationships,
+    List<ApiSchema> apiSchemas,
     List<String> warnings,
     List<String> errors,
     ScanStatistics statistics
@@ -52,6 +54,9 @@ public record ScanResult(
         if (dataEntities == null) {
             dataEntities = List.of();
         }
+        if (apiSchemas == null) {
+            apiSchemas = List.of();
+        }
         if (relationships == null) {
             relationships = List.of();
         }
@@ -64,6 +69,30 @@ public record ScanResult(
         if (statistics == null) {
             statistics = ScanStatistics.empty();
         }
+    }
+
+    /**
+     * Creates a result without API schemas.
+     *
+     * @param scannerId ID of the scanner
+     * @param success true if the scan succeeded
+     * @param components discovered components
+     * @param dependencies discovered dependencies
+     * @param apiEndpoints discovered API endpoints
+     * @param messageFlows discovered message flows
+     * @param dataEntities discovered data entities
+     * @param relationships discovered relationships
+     * @param warnings warnings during the scan
+     * @param errors errors during the scan
+     * @param statistics scan statistics
+     */
+    public ScanResult(
+        String scannerId, boolean success, List<Component> components, List<Dependency> dependencies,
+        List<ApiEndpoint> apiEndpoints, List<MessageFlow> messageFlows, List<DataEntity> dataEntities,
+        List<Relationship> relationships, List<String> warnings, List<String> errors, ScanStatistics statistics
+    ) {
+        this(scannerId, success, components, dependencies, apiEndpoints, messageFlows, dataEntities, relationships,
+            List.of(), warnings, errors, statistics);
     }
 
     /**
@@ -122,6 +151,7 @@ public record ScanResult(
             || !apiEndpoints.isEmpty()
             || !messageFlows.isEmpty()
             || !dataEntities.isEmpty()
-            || !relationships.isEmpty();
+            || !relationships.isEmpty()
+            || !apiSchemas.isEmpty();
     }
 }

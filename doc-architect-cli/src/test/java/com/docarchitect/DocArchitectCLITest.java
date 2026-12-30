@@ -129,6 +129,42 @@ class DocArchitectCLITest {
     }
 
     @Test
+    void scanAndGenerate_useSettingsOfGeneratorsAndExportSchemas() throws IOException {
+        write("src/main/java/shop/HookController.java", """
+            package shop;
+            import org.springframework.web.bind.annotation.*;
+            @RestController
+            class HookController {
+                @PostMapping("/webhooks/pay")
+                public Receipt pay(@RequestBody Payment payment) { return null; }
+            }
+            """);
+        write("src/main/java/shop/Payment.java", "package shop; record Payment(int amount) {}");
+        write("src/main/java/shop/Receipt.java", "package shop; record Receipt(String number) {}");
+        write("docarchitect.yaml", """
+            generators: {mermaid: {externalNodes: {nameFromPath: false, defaultName: Bank}}}
+            output: {openapi: {enabled: true, title: Payments}}
+            """);
+        String config = project.resolve("docarchitect.yaml").toString();
+
+        assertThat(DocArchitectCLI.execute("validate", config)).isZero();
+        assertThat(DocArchitectCLI.execute("scan", project.toString())).isZero();
+
+        assertThat(output("api/openapi.yaml")).contains("Payments", "#/components/schemas/Payment", "#/components/schemas/Receipt");
+        assertThat(output("messaging/message-flow.md")).contains("external_Bank", "POST /webhooks/pay");
+        Matcher link = Pattern.compile("]\\(\\.\\./(api/api-catalog\\.md)#([^)]+)\\)").matcher(output("messaging/message-catalog.md"));
+        assertThat(link.find()).isTrue();
+        assertThat(output(link.group(1))).contains("<a id=\"" + link.group(2) + "\"></a>");
+
+        Path generated = project.resolve("generated");
+        assertThat(DocArchitectCLI.execute("generate", "-t", "message-flow", "-c", config,
+            "-i", project.resolve("docs/architecture/model.json").toString(), "-o", generated.toString())).isZero();
+        assertThat(Files.readString(generated.resolve("messaging/message-flow.md"))).contains("external_Bank");
+        assertThat(Files.readString(generated.resolve("messaging/message-catalog.md"))).contains("POST /webhooks/pay")
+            .doesNotContain("api-catalog.md");
+    }
+
+    @Test
     void scan_twice_writesIdenticalModel() throws IOException {
         DocArchitectCLI.execute("scan", project.toString());
         String first = output("model.json");

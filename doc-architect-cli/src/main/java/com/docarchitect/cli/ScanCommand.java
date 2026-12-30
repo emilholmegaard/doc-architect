@@ -88,7 +88,7 @@ public class ScanCommand implements Callable<Integer> {
                 return 0;
             }
 
-            DocumentationWriter writer = new DocumentationWriter(config.output());
+            DocumentationWriter writer = new DocumentationWriter(config);
             GeneratedOutput output = writer.createFiles(model, DocumentationWriter.enabledGenerators(config));
             Path directory = outputDirectory(config);
             DocumentationWriter.write(output, directory);

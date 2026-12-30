@@ -14,6 +14,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * Functional tests for {@link FastAPIScanner}.
@@ -432,5 +433,44 @@ class FastAPIScannerTest extends ScannerTestBase {
                 tuple("POST", "/users", "api.create_user"),
                 tuple("DELETE", "/users/{id}", "api.delete_user")
             );
+    }
+
+    @Test
+    void scan_readsTypesPrefixAndSkipsDependencies() throws IOException {
+        createFile("app/deps.py", """
+            SessionDep = Annotated[Session, Depends(get_db)]
+            CurrentUser = Annotated[User, Depends(get_current_user)]
+            """);
+        createFile("app/items.py", """
+            router = APIRouter(tags=["items"], prefix="/items")
+
+            @router.put("/{id}", response_model=ItemPublic)
+            def update_item(
+                *,
+                session: SessionDep,
+                current_user: CurrentUser,
+                id: uuid.UUID,
+                item_in: ItemUpdate,  # the change
+                tags: dict[str, list[Tag]],
+                request: Request,
+                limit: int = 100,
+            ) -> Any:
+                pass
+
+            @router.get("/")
+            async def read_items() -> list[ItemPublic]:
+                pass
+
+            @router.delete("/{id}")
+            def delete_item(id: int) -> Any:
+                pass
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints())
+            .extracting(ApiEndpoint::path, ApiEndpoint::requestSchema, ApiEndpoint::responseSchema)
+            .containsExactly(
+                tuple("/items/{id}", "Path: id: uuid.UUID; Body: item_in: ItemUpdate, tags: dict[str, list[Tag]]", "ItemPublic"),
+                tuple("/items/", null, "list[ItemPublic]"),
+                tuple("/items/{id}", "Path: id: int", null));
     }
 }

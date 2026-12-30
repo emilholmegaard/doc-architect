@@ -1,5 +1,9 @@
 package com.docarchitect.core.generator.impl;
 
+import java.util.Map;
+import com.docarchitect.core.generator.DiagramGenerator;
+import com.docarchitect.core.model.ApiType;
+import com.docarchitect.core.model.ApiEndpoint;
 import com.docarchitect.core.generator.DiagramType;
 import com.docarchitect.core.generator.GeneratorConfig;
 import com.docarchitect.core.model.ArchitectureModel;
@@ -59,5 +63,55 @@ class RestFlowsTest {
         assertThat(new MarkdownGenerator().generate(MODEL, DiagramType.MESSAGE_FLOW, GeneratorConfig.defaults()).content())
             .containsSubsequence("## Asynchronous Messages", "### payments", "## REST Events", "Stripe Webhook",
                 "## RESTful CRUD Resources");
+    }
+
+    private static final ArchitectureModel WITH_ENDPOINTS = new ArchitectureModel("Shop", "1", List.of(), MODEL.components(),
+        List.of(), List.of(), List.of(
+            new ApiEndpoint("pay", ApiType.REST, "/webhooks/stripe", "POST", null, null, null, null),
+            new ApiEndpoint("pay", ApiType.REST, "/orders", "GET", null, null, null, null),
+            new ApiEndpoint("pay", ApiType.REST, "/orders/{id}", "DELETE", null, null, null, null),
+            new ApiEndpoint("pay", ApiType.REST, "/ordersummary", "PUT", null, null, null, null)),
+        MODEL.messageFlows(), List.of(), null, null);
+
+    private static String generate(DiagramGenerator generator, DiagramType type, Map<String, Object> settings) {
+        return generator.generate(WITH_ENDPOINTS, type, new GeneratorConfig(null, true, 1, settings)).content();
+    }
+
+    @Test
+    void messageFlowDiagram_showsHttpMethods() {
+        assertThat(generate(new MermaidGenerator(), DiagramType.MESSAGE_FLOW, Map.of()))
+            .contains("|\"REST event: POST /webhooks/stripe\"|", "|\"CRUD: DELETE, GET /orders\"|");
+    }
+
+    @Test
+    void messageFlowDiagram_followsSettings() {
+        assertThat(generate(new MermaidGenerator(), DiagramType.MESSAGE_FLOW, Map.of(
+            "externalNodes", Map.of("nameFromPath", false, "defaultName", "Partner"),
+            "restEventFlows", Map.of("style", "thick", "includeHttpMethod", false))))
+            .contains("external_Partner ==>|\"REST event: /webhooks/stripe\"| pay", "Thick lines are REST events. Dashed lines are CRUD");
+        assertThat(generate(new MermaidGenerator(), DiagramType.MESSAGE_FLOW, Map.of(
+            "externalNodes", Map.of("enabled", false), "crudPatterns", Map.of("showSelfLoops", false))))
+            .doesNotContain("Stripe", "CRUD", "classDef").contains("payments");
+        assertThat(generate(new MermaidGenerator(), DiagramType.C4_CONTAINER, Map.of("externalNodes", Map.of("enabled", false))))
+            .doesNotContain("Stripe");
+    }
+
+    @Test
+    void messageCatalog_linksToEndpoints() {
+        String flows = generate(new MarkdownGenerator(), DiagramType.MESSAGE_FLOW, Map.of("apiCatalogPath", "../api/api-catalog.md"));
+        String catalog = generate(new MarkdownGenerator(), DiagramType.API_CATALOG, Map.of());
+
+        assertThat(flows).contains(
+            "**Endpoints:** [`POST /webhooks/stripe`](../api/api-catalog.md#endpoint-pay-post-webhooks-stripe)", "endpoint-pay-delete-orders-id");
+        assertThat(catalog).contains("<a id=\"endpoint-pay-post-webhooks-stripe\"></a>", "<a id=\"endpoint-pay-delete-orders-id\"></a>");
+        assertThat(generate(new MarkdownGenerator(), DiagramType.MESSAGE_FLOW, Map.of("crudPatterns", Map.of("enabled", false))))
+            .contains("**Endpoints:** `POST /webhooks/stripe`").doesNotContain("CRUD");
+    }
+
+    @Test
+    void sokrates_countsCommunication() {
+        assertThat(generate(new SokratesGenerator(), DiagramType.C4_COMPONENT, Map.of()).replaceAll("\\s", ""))
+            .contains("\"communication\":{\"asynchronousMessageFlows\":1,\"restEventFlows\":1,\"restCrudResources\":1,"
+                + "\"externalCallers\":1,\"restEndpoints\":4,\"eventEndpoints\":1,\"eventEndpointPercentage\":25}");
     }
 }

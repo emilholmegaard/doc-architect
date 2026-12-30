@@ -9,6 +9,7 @@ nav:
     - Architecture Guard: architecture-guard.md
     - Scanner Reference: scanners.md
     - Model and OpenAPI Export: model-export.md
+    - REST Calls in Diagrams: rest-flows.md
     - Local CI Testing: local-ci-testing.md
     - Real-World Testing: real-world-testing.md
     - Extending DocArchitect: extending.md

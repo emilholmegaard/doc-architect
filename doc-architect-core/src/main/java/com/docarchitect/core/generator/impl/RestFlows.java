@@ -1,8 +1,12 @@
 package com.docarchitect.core.generator.impl;
 
+import com.docarchitect.core.model.ApiEndpoint;
+import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.model.MessageFlow;
 
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -10,6 +14,9 @@ import java.util.regex.Pattern;
  * Describes message flows that the REST event flow scanner derived from HTTP endpoints.
  */
 final class RestFlows {
+
+    /** Name of a caller that nothing is known about. */
+    static final String UNKNOWN_CALLER = "External System";
 
     private static final String REST_EVENT = "rest-event";
     private static final String CRUD = "restful-crud";
@@ -32,6 +39,22 @@ final class RestFlows {
     }
 
     /**
+     * Finds the endpoints behind a flow. A CRUD resource covers all paths below its topic.
+     */
+    static List<ApiEndpoint> endpoints(ArchitectureModel model, MessageFlow flow) {
+        if (!isRest(flow)) {
+            return List.of();
+        }
+        return model.apiEndpoints().stream()
+            .filter(endpoint -> endpoint.componentId().equals(flow.subscriberComponentId()))
+            .filter(endpoint -> isCrud(flow)
+                ? endpoint.path().equals(flow.topic())
+                    || endpoint.path().startsWith(flow.topic().replaceFirst("/$", "") + "/")
+                : endpoint.path().equals(flow.topic()) && Objects.equals(endpoint.requestSchema(), flow.schema()))
+            .toList();
+    }
+
+    /**
      * Names the unknown caller of a REST event endpoint, for example "Stripe Webhook" for
      * {@code /webhooks/stripe}.
      */
@@ -47,6 +70,6 @@ final class RestFlows {
         if (path.contains("webhook")) {
             return "External Webhook Caller";
         }
-        return path.contains("event") ? "External Event Publisher" : "External System";
+        return path.contains("event") ? "External Event Publisher" : UNKNOWN_CALLER;
     }
 }

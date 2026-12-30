@@ -2,6 +2,7 @@ package com.docarchitect.core.diff;
 
 import com.docarchitect.core.diff.ModelChange.Kind;
 import com.docarchitect.core.diff.ModelChange.Severity;
+import com.docarchitect.core.model.ApiSchema;
 import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.DataEntity;
@@ -25,6 +26,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Compares two architecture models.
@@ -63,6 +65,7 @@ public final class ModelDiff {
         diff.compareComponents();
         diff.compareRelationships();
         diff.compareEndpoints();
+        diff.compareApiSchemas();
         diff.compareEntities();
         diff.compareMessageFlows();
         diff.compareDependencies();
@@ -147,6 +150,28 @@ public final class ModelDiff {
                 property("request", before.requestSchema(), after.requestSchema(), Severity.BREAKING),
                 property("response", before.responseSchema(), after.responseSchema(), Severity.BREAKING),
                 property("authentication", before.authentication(), after.authentication(), Severity.BREAKING)));
+    }
+
+    private void compareApiSchemas() {
+        // A file can move without a change to the API, so the name is enough if it is unique
+        Map<String, Long> uses = Stream.of(baseline, current)
+            .flatMap(model -> model.apiSchemas().stream().map(ApiSchema::name).collect(
+                Collectors.groupingBy(name -> name, Collectors.counting())).entrySet().stream())
+            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Math::max));
+        compare("API type", baseline.apiSchemas(), current.apiSchemas(),
+            schema -> Severity.MINOR, schema -> Severity.MINOR,
+            schema -> uses.get(schema.name()) > 1 ? schema.name() + " " + schema.sourceFile() : schema.name(),
+            schema -> uses.get(schema.name()) > 1 ? schema.name() + " (" + schema.sourceFile() + ")" : schema.name(),
+            ModelDiff::compareApiSchema);
+    }
+
+    private static List<Detail> compareApiSchema(ApiSchema before, ApiSchema after) {
+        List<Detail> details = compareFields(before.fields(), after.fields());
+        before.values().stream().filter(value -> !after.values().contains(value))
+            .forEach(value -> details.add(new Detail("removed value " + value, Severity.BREAKING)));
+        after.values().stream().filter(value -> !before.values().contains(value))
+            .forEach(value -> details.add(new Detail("added value " + value, Severity.MINOR)));
+        return details;
     }
 
     private void compareEntities() {
@@ -259,8 +284,14 @@ public final class ModelDiff {
         List<Detail> details = describe(
             property("primary key", before.primaryKey(), after.primaryKey(), Severity.BREAKING),
             property("kind", before.type(), after.type(), Severity.BREAKING));
-        Map<String, DataEntity.Field> oldFields = index(before.fields(), DataEntity.Field::name);
-        Map<String, DataEntity.Field> newFields = index(after.fields(), DataEntity.Field::name);
+        details.addAll(compareFields(before.fields(), after.fields()));
+        return details;
+    }
+
+    private static List<Detail> compareFields(List<DataEntity.Field> before, List<DataEntity.Field> after) {
+        List<Detail> details = new ArrayList<>();
+        Map<String, DataEntity.Field> oldFields = index(before, DataEntity.Field::name);
+        Map<String, DataEntity.Field> newFields = index(after, DataEntity.Field::name);
         oldFields.forEach((fieldName, field) -> {
             DataEntity.Field newField = newFields.get(fieldName);
             if (newField == null) {

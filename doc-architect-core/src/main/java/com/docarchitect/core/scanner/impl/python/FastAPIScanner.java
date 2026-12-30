@@ -3,7 +3,10 @@ package com.docarchitect.core.scanner.impl.python;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,6 +19,7 @@ import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
 import com.docarchitect.core.util.Technologies;
+import com.docarchitect.core.util.TypeExpression;
 
 /**
  * Scanner for FastAPI REST endpoints in Python source files.
@@ -45,8 +49,10 @@ import com.docarchitect.core.util.Technologies;
  *   <li>{@code FUNCTION_PATTERN}: {@code def\s+(\w+)\s*\((.*?)\):}</li>
  *   <li>{@code PATH_PARAM_PATTERN}: {@code \{(\w+)(?::\s*\w+)?\}}</li>
  *   <li>{@code QUERY_PARAM_PATTERN}: {@code (\w+):\s*.*?Query\(}</li>
- *   <li>{@code BODY_PARAM_PATTERN}: {@code (\w+):\s*(\w+)(?!\s*=\s*Query)}</li>
  * </ul>
+ *
+ * <p>Other typed parameters are read from the request body, unless the type is simple or stands for a dependency. The
+ * response type is {@code response_model} or the return type of the function.</p>
  *
  * @see ApiEndpoint
  * @since 1.0.0
@@ -57,19 +63,24 @@ public class FastAPIScanner extends AbstractRegexScanner {
     private static final String SCANNER_DISPLAY_NAME = "FastAPI REST Scanner";
     private static final String PATTERN_PYTHON_FILES = "**/*.py";
     
-    private static final String DEFAULT_RESPONSE_SCHEMA = "dict";
     private static final String PYTHON_FILE_EXTENSION = "\\.py$";
     
     private static final String FUNCTION_PREFIX = "def ";
     private static final String ASYNC_FUNCTION_PREFIX = "async def ";
 
-    private static final String PARAM_REQUEST = "request:";
-    private static final String PARAM_RESPONSE = "response:";
     private static final String PARAM_QUERY = "Query(";
     private static final String PARAM_PATH = "Path(";
     private static final String PARAM_HEADER = "Header(";
 
-    private static final String PRIMITIVE_TYPES_REGEX = "int|str|float|bool";
+    private static final Pattern SCALAR_TYPE = Pattern.compile(
+        "(?:int|str|float|bool|bytes|UUID|datetime|date|time|timedelta|Decimal|Literal|EmailStr)");
+    private static final Pattern ROUTER_PREFIX = Pattern.compile(
+        "(?m)^\\s*(\\w+)\\s*(?::\\s*\\w+\\s*)?=\\s*(?:\\w+\\.)?APIRouter\\((?:[^()]|\\([^()]*\\))*?\\bprefix\\s*=\\s*['\"]([^'\"]*)['\"]");
+    private static final Pattern DEPENDENCY_ALIAS = Pattern.compile(
+        "(?m)^(\\w+)\\s*(?::\\s*TypeAlias\\s*)?=\\s*Annotated\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*?\\b(?:Depends|Security)\\(");
+    private static final Pattern DEPENDENCY = Pattern.compile("\\b(?:Depends|Security|Cookie|Form|File)\\(");
+    private static final Set<String> FRAMEWORK_TYPES = Set.of(
+        "Request", "Response", "WebSocket", "BackgroundTasks", "HTTPConnection", "SecurityScopes");
 
     private static final String SCHEMA_PATH_PREFIX = "Path: ";
     private static final String SCHEMA_QUERY_PREFIX = "Query: ";
@@ -78,7 +89,7 @@ public class FastAPIScanner extends AbstractRegexScanner {
     private static final String PARAM_SEPARATOR = ", ";
     private static final String TYPE_SEPARATOR = ": ";
 
-    private static final int MAX_FUNCTION_SEARCH_LINES = 10;
+    private static final int MAX_FUNCTION_SEARCH_LINES = 30;
 
     /**
      * Regex to match FastAPI decorator: @app.get("/users") or @router.post("/items") or @api.get("/v1").
@@ -95,7 +106,7 @@ public class FastAPIScanner extends AbstractRegexScanner {
      * Handles both sync and async functions, and optional return type annotations.
      */
     private static final Pattern FUNCTION_PATTERN = Pattern.compile(
-        "(?:async\\s+)?def\\s+(\\w+)\\s*\\((.*)\\)\\s*(?:->\\s*[^:]+)?:"
+        "(?s)(?:async\\s+)?def\\s+(\\w+)\\s*\\((.*)\\)\\s*(?:->\\s*(.+?))?\\s*:$"
     );
 
     /**
@@ -118,9 +129,6 @@ public class FastAPIScanner extends AbstractRegexScanner {
      * Regex to match body parameters: body: UserModel or item: dict.
      * Captures: (1) parameter name, (2) type.
      */
-    private static final Pattern BODY_PARAM_PATTERN = Pattern.compile(
-        "(\\w+):\\s*(\\w+)(?!\\s*=\\s*Query)(?!\\s*=\\s*Path)(?!\\s*=\\s*Header)"
-    );
 
     @Override
     public String getId() {
@@ -165,9 +173,10 @@ public class FastAPIScanner extends AbstractRegexScanner {
             return emptyResult();
         }
 
+        Set<String> dependencyAliases = dependencyAliases(pythonFiles);
         for (Path pythonFile : pythonFiles) {
             try {
-                parsePythonFile(pythonFile, apiEndpoints);
+                parsePythonFile(pythonFile, apiEndpoints, dependencyAliases);
             } catch (Exception e) {
                 log.warn("Failed to parse Python file: {} - {}", pythonFile, e.getMessage());
             }
@@ -186,9 +195,14 @@ public class FastAPIScanner extends AbstractRegexScanner {
         );
     }
 
-    private void parsePythonFile(Path file, List<ApiEndpoint> apiEndpoints) throws IOException {
+    private void parsePythonFile(
+        Path file, List<ApiEndpoint> apiEndpoints, Set<String> dependencyAliases
+    ) throws IOException {
         List<String> lines = readFileLines(file);
         String componentId = extractModuleName(file);
+        Map<String, String> prefixes = new HashMap<>();
+        ROUTER_PREFIX.matcher(String.join("\n", lines)).results()
+            .forEach(match -> prefixes.put(match.group(1), match.group(2)));
 
         for (int i = 0; i < lines.size(); i++) {
             String decoratorText = extractDecoratorText(lines, i);
@@ -203,7 +217,10 @@ public class FastAPIScanner extends AbstractRegexScanner {
                     decoratorMatcher,
                     lines,
                     functionStartIndex,
-                    componentId
+                    componentId,
+                    decoratorText,
+                    prefixes.getOrDefault(decoratorMatcher.group(1), ""),
+                    dependencyAliases
                 );
 
                 if (endpoint != null) {
@@ -230,12 +247,6 @@ public class FastAPIScanner extends AbstractRegexScanner {
             return null;
         }
 
-        // Single-line decorator
-        if (line.contains("\"") && !line.endsWith("(")) {
-            return line;
-        }
-
-        // Multi-line decorator - collect until closing parenthesis
         return collectMultiLineDecorator(lines, lineIndex);
     }
 
@@ -305,10 +316,13 @@ public class FastAPIScanner extends AbstractRegexScanner {
             Matcher decoratorMatcher,
             List<String> lines,
             int functionStartIndex,
-            String componentId) {
+            String componentId,
+            String decoratorText,
+            String prefix,
+            Set<String> dependencyAliases) {
 
         String httpMethod = decoratorMatcher.group(2).toUpperCase();
-        String path = decoratorMatcher.group(3);
+        String path = prefix + decoratorMatcher.group(3);
 
         String functionLine = findNextFunctionDefinition(lines, functionStartIndex);
         if (functionLine == null) {
@@ -324,10 +338,11 @@ public class FastAPIScanner extends AbstractRegexScanner {
         String parameters = funcMatcher.group(2);
 
         List<String> pathParams = extractPathParameters(path);
+        List<String> typedPathParams = pathParams.stream().map(name -> withType(name, parameters)).toList();
         List<String> queryParams = extractQueryParameters(parameters);
-        List<String> bodyParams = extractBodyParameters(parameters);
+        List<String> bodyParams = extractBodyParameters(parameters, pathParams, dependencyAliases);
 
-        String requestSchema = buildRequestSchema(pathParams, queryParams, bodyParams);
+        String requestSchema = buildRequestSchema(typedPathParams, queryParams, bodyParams);
 
         return new ApiEndpoint(
             componentId,
@@ -336,78 +351,73 @@ public class FastAPIScanner extends AbstractRegexScanner {
             httpMethod,
             componentId + "." + functionName,
             requestSchema,
-            DEFAULT_RESPONSE_SCHEMA,
+            responseType(decoratorText, funcMatcher.group(3)),
             null
         );
     }
 
+    private static String withType(String name, String parameters) {
+        return TypeExpression.split(parameters, ',').stream()
+            .map(parameter -> TypeExpression.split(parameter, '=').getFirst())
+            .filter(parameter -> parameter.matches("(?s)" + Pattern.quote(name) + "\\s*:.*"))
+            .map(parameter -> name + TYPE_SEPARATOR + parameter.substring(parameter.indexOf(':') + 1).strip())
+            .findFirst().orElse(name);
+    }
+
     /**
-     * Finds the next function definition starting from the given line index.
-     * Handles multi-line function definitions by collecting lines until the closing : after ).
+     * Returns the type that FastAPI uses for the response: {@code response_model}, or else the function's return type,
+     * or null if neither is known.
+     */
+    private static String responseType(String decoratorText, String returnType) {
+        String arguments = decoratorText.substring(decoratorText.indexOf('(') + 1, decoratorText.lastIndexOf(')'));
+        for (String argument : TypeExpression.split(arguments, ',')) {
+            if (argument.matches("(?s)response_model\\s*=.*")) {
+                return argument.substring(argument.indexOf('=') + 1).strip();
+            }
+        }
+        return returnType == null || returnType.equals("Any") ? null : returnType;
+    }
+
+    /**
+     * Returns the signature of the next function, up to the colon that ends it.
+     *
+     * @param lines all lines of the file
+     * @param startIndex line to start from
+     * @return signature on one line, or null if there is no function
      */
     private String findNextFunctionDefinition(List<String> lines, int startIndex) {
-        for (int i = startIndex; i < Math.min(startIndex + MAX_FUNCTION_SEARCH_LINES, lines.size()); i++) {
-            String line = lines.get(i).trim();
-            // Check for both "def" and "async def"
-            if (line.startsWith(FUNCTION_PREFIX) || line.startsWith(ASYNC_FUNCTION_PREFIX)) {
-                // Check if this is a complete single-line function definition
-                // Handle both ): and ) -> Type: patterns
-                if (line.contains(")") && line.contains(":")) {
-                    // Find the colon that ends the function signature (after the closing paren)
-                    int colonIndex = findFunctionEndingColon(line);
-                    if (colonIndex > 0) {
-                        return line.substring(0, colonIndex + 1);
-                    }
-                }
-
-                // Multi-line function definition - collect until we find : after )
-                StringBuilder functionDef = new StringBuilder(line);
-                boolean foundClosingParen = line.contains(")");
-
-                for (int j = i + 1; j < Math.min(i + MAX_FUNCTION_SEARCH_LINES, lines.size()); j++) {
-                    String nextLine = lines.get(j).trim();
-                    functionDef.append(" ").append(nextLine);
-
-                    if (!foundClosingParen && nextLine.contains(")")) {
-                        foundClosingParen = true;
-                    }
-
-                    if (foundClosingParen && nextLine.contains(":")) {
-                        // Found the end of the function signature
-                        String fullDef = functionDef.toString();
-                        int colonIndex = findFunctionEndingColon(fullDef);
-                        if (colonIndex > 0) {
-                            return fullDef.substring(0, colonIndex + 1);
-                        }
-                    }
-                }
-                // If we didn't find closing, return null
+        int index = startIndex;
+        while (index < lines.size() && !lines.get(index).strip().matches("(?:async\\s+)?def\\s.*")) {
+            if (++index > startIndex + MAX_FUNCTION_SEARCH_LINES) {
                 return null;
             }
+        }
+        StringBuilder signature = new StringBuilder();
+        int depth = 0;
+        for (; index < lines.size(); index++) {
+            for (char character : lines.get(index).strip().replaceFirst("\\s#[^'\"]*$", "").toCharArray()) {
+                signature.append(character);
+                depth += "([{".indexOf(character) >= 0 ? 1 : ")]}".indexOf(character) >= 0 ? -1 : 0;
+                if (character == ':' && depth == 0) {
+                    return signature.toString();
+                }
+            }
+            signature.append(' ');
         }
         return null;
     }
 
-    /**
-     * Finds the colon that ends a Python function signature.
-     * This must be the LAST colon after the closing parenthesis of the parameter list.
-     * We need to skip colons inside brackets (like Annotated[Type, ...]).
-     */
-    private int findFunctionEndingColon(String line) {
-        // Find the last closing paren (end of parameter list)
-        int lastClosingParen = line.lastIndexOf(")");
-        if (lastClosingParen < 0) {
-            return -1;
+    /** Finds types that stand for a dependency, such as {@code SessionDep = Annotated[Session, Depends(get_db)]}. */
+    private Set<String> dependencyAliases(List<Path> files) {
+        Set<String> aliases = new HashSet<>();
+        for (Path file : files) {
+            try {
+                DEPENDENCY_ALIAS.matcher(readFileContent(file)).results().forEach(match -> aliases.add(match.group(1)));
+            } catch (IOException e) {
+                log.warn("Could not read {}: {}", file, e.toString());
+            }
         }
-
-        // Find the last colon after that closing paren
-        // This handles ): and ) -> Type: patterns
-        int colonIndex = line.lastIndexOf(":");
-        if (colonIndex > lastClosingParen) {
-            return colonIndex;
-        }
-
-        return -1;
+        return aliases;
     }
 
     /**
@@ -440,31 +450,27 @@ public class FastAPIScanner extends AbstractRegexScanner {
      * Extracts body parameters from function parameters.
      * Example: body: UserCreate, item: dict → [body: UserCreate, item: dict]
      */
-    private List<String> extractBodyParameters(String parameters) {
+    private List<String> extractBodyParameters(
+        String parameters, List<String> pathParameters, Set<String> dependencyAliases
+    ) {
         List<String> params = new ArrayList<>();
-        String[] paramList = parameters.split(",");
-
-        for (String param : paramList) {
-            param = param.trim();
-            if (param.isEmpty() || param.startsWith(PARAM_REQUEST) || param.startsWith(PARAM_RESPONSE)) {
+        for (String param : TypeExpression.split(parameters, ',')) {
+            List<String> parts = TypeExpression.split(param, '=');
+            int colon = parts.getFirst().indexOf(':');
+            if (colon < 0) {
                 continue;
             }
-
-            // Skip if it's a Query, Path, or Header parameter
-            if (param.contains(PARAM_QUERY) || param.contains(PARAM_PATH) || param.contains(PARAM_HEADER)) {
-                continue;
-            }
-
-            // Extract parameter name and type
-            Matcher matcher = BODY_PARAM_PATTERN.matcher(param);
-            if (matcher.find()) {
-                String paramName = matcher.group(1);
-                String paramType = matcher.group(2);
-
-                // Skip primitive types that are likely path/query params
-                if (!paramType.matches(PRIMITIVE_TYPES_REGEX)) {
-                    params.add(paramName + TYPE_SEPARATOR + paramType);
-                }
+            String name = parts.getFirst().substring(0, colon).strip();
+            String type = parts.getFirst().substring(colon + 1).strip();
+            boolean isOtherSource = param.contains(PARAM_QUERY) || param.contains(PARAM_PATH) || param.contains(PARAM_HEADER)
+                || DEPENDENCY.matcher(param).find();
+            // FastAPI reads simple types from the path or the query
+            TypeExpression parsed = TypeExpression.parse(type);
+            boolean isSimple = !parsed.isCollection() && !parsed.isMap() && parsed.names()
+                .allMatch(typeName -> SCALAR_TYPE.matcher(typeName).matches());
+            if (!isOtherSource && !isSimple && !pathParameters.contains(name) && !FRAMEWORK_TYPES.contains(type)
+                && !dependencyAliases.contains(type)) {
+                params.add(name + TYPE_SEPARATOR + type);
             }
         }
         return params;

@@ -1,5 +1,6 @@
 package com.docarchitect.cli;
 
+import com.docarchitect.core.config.ProjectConfig;
 import com.docarchitect.core.export.ModelJson;
 import com.docarchitect.core.generator.DiagramType;
 import com.docarchitect.core.model.ArchitectureModel;
@@ -48,6 +49,10 @@ public class GenerateCommand implements Callable<Integer> {
         defaultValue = "docs/architecture")
     private Path outputDir;
 
+    @Option(names = {"-c", "--config"},
+        description = "Configuration file (default: docarchitect.yaml in the current directory, if it exists)")
+    private Path configPath;
+
     @Override
     public Integer call() {
         try {
@@ -55,9 +60,10 @@ public class GenerateCommand implements Callable<Integer> {
                 throw new IllegalArgumentException(
                     "Model file not found: " + inputModel + ". Run 'docarchitect scan' first.");
             }
+            ProjectConfig config = new ProjectScanner(Path.of(""), System.out).loadConfig(configPath);
             ArchitectureModel model = ModelJson.read(inputModel);
             List<GeneratedFile> files =
-                new DocumentationWriter(null).createDiagrams(model, generators, parseTypes(diagramType));
+                new DocumentationWriter(config).createDiagrams(model, generators, parseTypes(diagramType));
             if (files.isEmpty()) {
                 throw new IllegalArgumentException("None of the generators " + generators + " support " + diagramType);
             }

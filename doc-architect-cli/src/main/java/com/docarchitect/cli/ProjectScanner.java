@@ -428,6 +428,8 @@ final class ProjectScanner {
             allApiEndpoints,
             allMessageFlows,
             allDataEntities,
+            scanResults.values().stream().filter(ScanResult::success)
+                .flatMap(result -> result.apiSchemas().stream()).toList(),
             qualityReport,
             scannerStats
         );

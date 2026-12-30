@@ -376,6 +376,13 @@ class RestEventFlowScannerTest extends ScannerTestBase {
     // ========== False Positive Avoidance Tests ==========
 
     @Test
+    void shouldNotDetectEventEndpoint_whenResponseIsGenericMessage() {
+        ApiEndpoint endpoint = new ApiEndpoint("items", ApiType.REST, "/items/{id}", "DELETE", null, null, "Message", null);
+
+        assertThat(scanner.scan(createContextWithEndpoints(List.of(endpoint))).messageFlows()).isEmpty();
+    }
+
+    @Test
     void shouldNotDetectEventEndpoint_whenRegularPostWithoutEventIndicators() {
         ApiEndpoint regularEndpoint = new ApiEndpoint(
             "user-service",

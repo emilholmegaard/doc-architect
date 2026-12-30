@@ -182,6 +182,11 @@ generators:
     - mermaid
     - markdown
     # - sokrates
+  # How webhooks and other REST calls are shown. These are the defaults
+  # mermaid:
+  #   externalNodes: {enabled: true, defaultName: "External System", nameFromPath: true}
+  #   restEventFlows: {enabled: true, style: dashed, includeHttpMethod: true}
+  #   crudPatterns: {enabled: true, style: dotted, showSelfLoops: true}
 
 output:
   directory: "./docs/architecture"
@@ -193,13 +198,15 @@ output:
   openapi:
     enabled: false        # REST endpoints as OpenAPI 3.0
     path: api/openapi.yaml  # use a .json name for JSON
+    # title: "Shop API"   # default: name of the project
+    # version: "2.0"      # default: version of the project
+    # description: "Public API of the shop"
 ```
 
 Paths under `json` and `openapi` are relative to the output directory.
 
-The OpenAPI export has paths, methods, path parameters and the names of request and response types.
-Scanners don't read the fields of those types, so the export has no full schemas.
-See [Model and OpenAPI Export](docs/model-export.md) for the structure of both files.
+The OpenAPI export has paths, methods, parameters, and the fields of request and response types in Java, C# and Python.
+See [Model and OpenAPI Export](docs/model-export.md) for the structure of both files, and [REST Calls in Diagrams](docs/rest-flows.md) for the generator settings.
 
 ## Output
 

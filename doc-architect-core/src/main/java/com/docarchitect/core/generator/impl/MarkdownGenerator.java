@@ -1,6 +1,7 @@
 package com.docarchitect.core.generator.impl;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -94,6 +95,9 @@ public class MarkdownGenerator implements DiagramGenerator {
     private static final Logger log = LoggerFactory.getLogger(MarkdownGenerator.class);
 
     // Markdown formatting constants
+    /** Setting with the path from the message flow catalog to the API catalog. */
+    static final String API_CATALOG_SETTING = "apiCatalogPath";
+
     private static final String H1 = "# ";
     private static final String H2 = "## ";
     private static final String H3 = "### ";
@@ -260,7 +264,7 @@ public class MarkdownGenerator implements DiagramGenerator {
             case DEPENDENCY_GRAPH -> generateDependencyMatrix(model, config);
             case C4_COMPONENT -> generateComponentCatalog(model, config);
             case ER_DIAGRAM -> generateDataCatalog(model);
-            case MESSAGE_FLOW -> generateMessageFlowCatalog(model);
+            case MESSAGE_FLOW -> generateMessageFlowCatalog(model, config);
             default -> throw new IllegalArgumentException("Unsupported diagram type: " + type);
         };
 
@@ -525,26 +529,45 @@ public class MarkdownGenerator implements DiagramGenerator {
      * @return Markdown-formatted message flow catalog
      */
     public String generateMessageFlowCatalog(ArchitectureModel model) {
+        return generateMessageFlowCatalog(model, GeneratorConfig.defaults());
+    }
+
+    private String generateMessageFlowCatalog(ArchitectureModel model, GeneratorConfig config) {
+        FlowSettings settings = FlowSettings.from(config);
+        List<MessageFlow> flows = settings.select(model.messageFlows());
+        String apiCatalog = config.getSetting(API_CATALOG_SETTING);
         StringBuilder sb = new StringBuilder();
 
         sb.append(MESSAGE_FLOW_CATALOG).append(DOUBLE_NEWLINE);
 
-        if (appendEmptyMessage(sb, model.messageFlows().isEmpty(), NO_MESSAGE_FLOWS)) {
+        if (appendEmptyMessage(sb, flows.isEmpty(), NO_MESSAGE_FLOWS)) {
             return sb.toString();
         }
 
-        appendMessageFlowSection(sb, model, "Asynchronous Messages",
-            model.messageFlows().stream().filter(flow -> !RestFlows.isRest(flow)).toList());
-        appendMessageFlowSection(sb, model, "REST Events",
-            model.messageFlows().stream().filter(RestFlows::isRestEvent).toList());
-        appendMessageFlowSection(sb, model, "RESTful CRUD Resources",
-            model.messageFlows().stream().filter(RestFlows::isCrud).toList());
+        appendMessageFlowSection(sb, model, settings, apiCatalog, "Asynchronous Messages",
+            flows.stream().filter(flow -> !RestFlows.isRest(flow)).toList());
+        appendMessageFlowSection(sb, model, settings, apiCatalog, "REST Events",
+            flows.stream().filter(RestFlows::isRestEvent).toList());
+        appendMessageFlowSection(sb, model, settings, apiCatalog, "RESTful CRUD Resources",
+            flows.stream().filter(RestFlows::isCrud).toList());
 
         return sb.toString();
     }
 
+    private String endpointLink(ApiEndpoint endpoint, String apiCatalog) {
+        String name = CODE + (nullSafeValue(endpoint.method(), "") + SPACE + endpoint.path()).strip() + CODE;
+        return apiCatalog == null ? name : "[" + name + "](" + apiCatalog + "#" + anchor(endpoint) + ")";
+    }
+
+    /** Heading anchors depend on the viewer, so endpoints get their own. */
+    private static String anchor(ApiEndpoint endpoint) {
+        return ("endpoint-" + endpoint.componentId() + DASH + endpoint.method() + DASH + endpoint.path())
+            .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", DASH).replaceAll("-$", "");
+    }
+
     private void appendMessageFlowSection(
-        StringBuilder sb, ArchitectureModel model, String title, List<MessageFlow> flows
+        StringBuilder sb, ArchitectureModel model, FlowSettings settings, String apiCatalog, String title,
+        List<MessageFlow> flows
     ) {
         if (flows.isEmpty()) {
             return;
@@ -567,13 +590,19 @@ public class MarkdownGenerator implements DiagramGenerator {
 
             sb.append(BROKER_LABEL).append(broker).append(DOUBLE_NEWLINE);
 
+            String endpoints = entry.getValue().stream().flatMap(flow -> RestFlows.endpoints(model, flow).stream())
+                .distinct().map(endpoint -> endpointLink(endpoint, apiCatalog)).collect(Collectors.joining(", "));
+            if (!endpoints.isEmpty()) {
+                sb.append("**Endpoints:** ").append(endpoints).append(DOUBLE_NEWLINE);
+            }
+
             appendTableRow(sb, PUBLISHER, SUBSCRIBER, MESSAGE_TYPE, SCHEMA);
             appendTableDivider(sb, 4);
 
             for (MessageFlow flow : entry.getValue()) {
                 appendTableRow(sb,
                     RestFlows.isRestEvent(flow) && flow.publisherComponentId() == null
-                        ? RestFlows.externalCallerName(flow)
+                        ? settings.callerName(flow)
                         : getComponentNameOrDash(model, flow.publisherComponentId()),
                     getComponentNameOrDash(model, flow.subscriberComponentId()),
                     escapeMarkdown(nullSafeValue(flow.messageType(), DASH_VALUE)),
@@ -644,6 +673,7 @@ public class MarkdownGenerator implements DiagramGenerator {
     private void appendEndpointDetails(StringBuilder sb, List<ApiEndpoint> endpoints) {
         sb.append(ENDPOINT_DETAILS).append(DOUBLE_NEWLINE);
         for (ApiEndpoint endpoint : endpoints) {
+            sb.append("<a id=\"").append(anchor(endpoint)).append("\"></a>").append(DOUBLE_NEWLINE);
             appendHeader(sb, 4, nullSafeValue(endpoint.method(), "") + SPACE + endpoint.path());
 
             if (endpoint.description() != null) {

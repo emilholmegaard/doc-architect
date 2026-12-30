@@ -103,6 +103,8 @@ public class RestEventFlowScanner implements Scanner {
         "Event", "Notification", "Message", "Webhook"
     );
 
+    private static final Pattern GENERIC_RESPONSE = Pattern.compile("(?:Message|Notification)\\W*$");
+
     // CRUD HTTP methods
     private static final String HTTP_POST = "POST";
     private static final String HTTP_GET = "GET";
@@ -241,9 +243,9 @@ public class RestEventFlowScanner implements Scanner {
         // Heuristic 2: POST with past-tense verb
         boolean hasPastTenseVerb = HTTP_POST.equals(method) && pastTensePattern.matcher(path).matches();
 
-        // Heuristic 3: Event schema types
-        boolean hasEventSchema = hasEventSchemaType(endpoint.requestSchema()) ||
-                                 hasEventSchemaType(endpoint.responseSchema());
+        // Heuristic 3: Event schema types. Many endpoints return a "Message" that isn't an event
+        boolean hasEventSchema = hasEventSchemaType(endpoint.requestSchema())
+            || hasEventSchemaType(endpoint.responseSchema()) && !GENERIC_RESPONSE.matcher(endpoint.responseSchema()).find();
 
         // Require at least one heuristic to match to avoid false positives
         if (!hasEventUrlPattern && !hasPastTenseVerb && !hasEventSchema) {
