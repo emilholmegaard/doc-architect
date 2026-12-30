@@ -1,5 +1,5 @@
 # MkDocs and TechDocs dependencies
 mkdocs>=1.6.1
-mkdocs-material>=9.7.6
+mkdocs-material>=9.8.3
 mkdocs-techdocs-core>=1.7.0
 mkdocs-awesome-pages-plugin>=2.10.1
