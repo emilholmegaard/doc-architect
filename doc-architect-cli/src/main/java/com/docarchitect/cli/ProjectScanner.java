@@ -83,6 +83,21 @@ final class ProjectScanner {
     }
 
     /**
+     * Scans the project, and fails if a scanner fails. Findings that are missing because of that
+     * would look like removed architecture in a comparison.
+     *
+     * @param config project configuration
+     * @return the complete architecture model
+     */
+    ArchitectureModel scanCompletely(ProjectConfig config) {
+        ArchitectureModel model = scan(config);
+        if (!failures.isEmpty()) {
+            throw new IllegalStateException("the scan is incomplete. " + String.join(". ", failures));
+        }
+        return model;
+    }
+
+    /**
      * Returns why scanners failed in the last scan. The model has none of the findings of those scanners.
      *
      * @return scanner IDs with their error messages; empty if all scanners succeeded
@@ -307,7 +322,10 @@ final class ProjectScanner {
         return new ScanContext(projectPath, sourcePaths(config), configuration, settings, previousResults);
     }
 
-    private List<Path> sourcePaths(ProjectConfig config) {
+    /**
+     * Returns the directories to scan: the configured repositories, or the project itself.
+     */
+    List<Path> sourcePaths(ProjectConfig config) {
         if (config.repositories() == null) {
             return List.of(projectPath);
         }

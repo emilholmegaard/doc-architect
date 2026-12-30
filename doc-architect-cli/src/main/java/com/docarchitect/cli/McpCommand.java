@@ -1,0 +1,231 @@
+package com.docarchitect.cli;
+
+import com.docarchitect.core.diff.DiffReport;
+import com.docarchitect.core.diff.ModelDiff;
+import com.docarchitect.core.model.ArchitectureModel;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
+import io.modelcontextprotocol.server.McpServer;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
+import io.modelcontextprotocol.server.McpSyncServer;
+import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.ServerCapabilities;
+import io.modelcontextprotocol.spec.McpSchema.Tool;
+import io.modelcontextprotocol.spec.McpSchema.ToolAnnotations;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Parameters;
+
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+
+/**
+ * Starts a local MCP server, so AI assistants can ask about the architecture of a project.
+ *
+ * <p>The server uses standard input and output, and ends when the assistant closes the input.
+ * All tools only read the project.
+ */
+@Command(
+    name = "mcp",
+    description = "Start a local MCP server for AI assistants, which uses standard input and output",
+    mixinStandardHelpOptions = true
+)
+public class McpCommand implements Callable<Integer> {
+
+    private static final Logger log = LoggerFactory.getLogger(McpCommand.class);
+
+    /** Claude Code saves longer answers to a file instead of showing them to the model. */
+    private static final int MAX_ANSWER = 40_000;
+    private static final int MAX_LIMIT = 500;
+
+    private static final String INSTRUCTIONS = """
+        Knows the architecture of the current project: components, dependencies, API endpoints, database entities \
+        and message flows, found by scanning the source code. Start with architecture_overview. Use find_dependencies \
+        before you change or remove something other components may use. Use check_changes after larger changes, and \
+        tell the user about breaking and significant changes. The scan can miss things, so check the code when it matters. \
+        The first call can take a minute in large projects.""";
+
+    private static final Map<String, Object> FILTER = Map.of("type", "string",
+        "description", "Only show elements that contain this text, such as a path, name or component");
+    private static final Map<String, Object> LIMIT = Map.of("type", "integer", "minimum", 1, "maximum", MAX_LIMIT,
+        "description", "Most elements to show (default: " + ArchitectureAnswers.DEFAULT_LIMIT + ")");
+
+    @Parameters(index = "0", description = "Project directory (default: current directory)", defaultValue = ".")
+    private Path projectPath;
+
+    private ProjectModels models;
+
+    /** Produces the answer of a tool. */
+    @FunctionalInterface
+    private interface Answer {
+        String get(Map<String, Object> arguments) throws Exception;
+    }
+
+    /** Produces an answer from the current model. */
+    @FunctionalInterface
+    private interface ModelAnswer {
+        String get(ArchitectureAnswers answers, Map<String, Object> arguments);
+    }
+
+    @Override
+    public Integer call() throws InterruptedException {
+        if (!Files.isDirectory(projectPath)) {
+            System.err.println("✗ Project directory not found: " + projectPath);
+            return 1;
+        }
+        models = new ProjectModels(projectPath.toAbsolutePath().normalize(), System.err);
+
+        // Standard output only has protocol messages, so anything else must go to standard error
+        PrintStream standardOut = System.out;
+        System.setOut(System.err);
+        CountDownLatch closed = new CountDownLatch(1);
+        McpJsonMapper json = new JacksonMcpJsonMapper(new ObjectMapper());
+        McpSyncServer server = McpServer
+            .sync(new StdioServerTransportProvider(json, new ClosingInput(System.in, closed), standardOut))
+            .serverInfo("doc-architect", "1.0.0")
+            .instructions(INSTRUCTIONS)
+            .capabilities(ServerCapabilities.builder().tools(false).build())
+            .tools(tools())
+            .build();
+        try {
+            closed.await();
+            return 0;
+        } finally {
+            server.closeGracefully();
+            System.setOut(standardOut);
+        }
+    }
+
+    private List<SyncToolSpecification> tools() {
+        return List.of(
+            modelTool("architecture_overview", "Architecture overview",
+                "Components, how they depend on each other, and the most used libraries of the project.",
+                schema(Map.of()), (answers, arguments) -> answers.overview()),
+            modelTool("find_dependencies", "Find dependencies",
+                "What a component or package uses and what uses it. For a library: which components use it, and which versions.",
+                schema(Map.of("name", Map.of("type", "string", "minLength", 1,
+                    "description", "Name or part of the name of a component, package or library")), "name"),
+                (answers, arguments) -> answers.dependencies(text(arguments, "name"))),
+            modelTool("list_endpoints", "List API endpoints",
+                "REST, GraphQL and gRPC endpoints with their request and response types.",
+                schema(Map.of("filter", FILTER, "limit", LIMIT)),
+                (answers, arguments) -> answers.endpoints(text(arguments, "filter"), limit(arguments))),
+            modelTool("list_entities", "List data entities",
+                "Database tables and collections with keys and fields. A question mark means that a field can be null.",
+                schema(Map.of("filter", FILTER, "limit", LIMIT)),
+                (answers, arguments) -> answers.entities(text(arguments, "filter"), limit(arguments))),
+            modelTool("list_message_flows", "List message flows",
+                "Messages and events between components, such as Kafka topics and webhooks.",
+                schema(Map.of("filter", FILTER, "limit", LIMIT)),
+                (answers, arguments) -> answers.messageFlows(text(arguments, "filter"), limit(arguments))),
+            tool("check_changes", "Check architecture changes",
+                "Compares the working copy, including uncommitted changes, with the commit where the current branch left "
+                    + "the main branch. Reports changed dependencies, circular dependencies, and changes in databases, "
+                    + "APIs and messages as breaking, significant or other.",
+                schema(Map.of("base", Map.of("type", "string",
+                    "description", "Git branch, tag or commit to compare with (default: the main branch)"))),
+                this::checkChanges));
+    }
+
+    private String checkChanges(Map<String, Object> arguments) throws IOException {
+        GitBase base = GitBase.find(projectPath, text(arguments, "base"));
+        ProjectModels.Scan current = models.current();
+        if (!current.failures().isEmpty()) {
+            throw new IOException("The scan is incomplete, so a comparison isn't reliable. "
+                + String.join(". ", current.failures()));
+        }
+        ArchitectureModel before = models.of(base);
+        return "Compared with " + base.description() + ".\n\n"
+            + DiffReport.toMarkdown(ModelDiff.compare(before, current.model()));
+    }
+
+    private SyncToolSpecification modelTool(
+        String name, String title, String description, Map<String, Object> schema, ModelAnswer answer
+    ) {
+        return tool(name, title, description, schema, arguments -> {
+            ProjectModels.Scan scan = models.current();
+            String text = answer.get(new ArchitectureAnswers(scan.model()), arguments);
+            return scan.failures().isEmpty() ? text
+                : text + "\nThe scan is incomplete. " + String.join(". ", scan.failures()) + "\n";
+        });
+    }
+
+    private static SyncToolSpecification tool(
+        String name, String title, String description, Map<String, Object> schema, Answer answer
+    ) {
+        Tool tool = Tool.builder(name, schema)
+            .title(title)
+            .description(description)
+            .annotations(ToolAnnotations.builder().readOnlyHint(true).openWorldHint(false).build())
+            .build();
+        return SyncToolSpecification.builder().tool(tool).callHandler((exchange, request) -> {
+            try {
+                Map<String, Object> arguments = request.arguments() == null ? Map.of() : request.arguments();
+                return CallToolResult.builder().addTextContent(shorten(answer.get(arguments))).isError(false).build();
+            } catch (Exception e) {
+                log.debug("Tool {} failed", name, e);
+                return CallToolResult.builder().addTextContent(String.valueOf(e.getMessage())).isError(true).build();
+            }
+        }).build();
+    }
+
+    private static Map<String, Object> schema(Map<String, Object> properties, String... required) {
+        return Map.of("type", "object", "properties", properties, "required", List.of(required),
+            "additionalProperties", false);
+    }
+
+    private static String text(Map<String, Object> arguments, String name) {
+        return arguments.get(name) instanceof String value ? value : null;
+    }
+
+    private static int limit(Map<String, Object> arguments) {
+        return arguments.get("limit") instanceof Number value ? value.intValue() : ArchitectureAnswers.DEFAULT_LIMIT;
+    }
+
+    static String shorten(String text) {
+        if (text.length() <= MAX_ANSWER) {
+            return text;
+        }
+        return text.substring(0, text.lastIndexOf('\n', MAX_ANSWER) + 1)
+            + "\nThe rest is left out because the answer is too long.\n";
+    }
+
+    /** Tells when the assistant has closed the input. */
+    private static final class ClosingInput extends FilterInputStream {
+
+        private final CountDownLatch closed;
+
+        ClosingInput(InputStream in, CountDownLatch closed) {
+            super(in);
+            this.closed = closed;
+        }
+
+        @Override
+        public int read() throws IOException {
+            return check(super.read());
+        }
+
+        @Override
+        public int read(byte[] bytes, int offset, int length) throws IOException {
+            return check(super.read(bytes, offset, length));
+        }
+
+        private int check(int result) {
+            if (result < 0) {
+                closed.countDown();
+            }
+            return result;
+        }
+    }
+}

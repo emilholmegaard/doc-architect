@@ -8,12 +8,14 @@ import com.docarchitect.core.export.ModelJson;
 import com.docarchitect.core.model.ArchitectureModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.concurrent.Callable;
 
@@ -36,8 +38,12 @@ public class DiffCommand implements Callable<Integer> {
     @Parameters(index = "0", description = "Project directory to scan (default: current directory)", defaultValue = ".")
     private Path projectPath;
 
-    @Option(names = {"-b", "--baseline"}, description = "Baseline model file", required = true)
-    private Path baselineFile;
+    @ArgGroup(multiplicity = "1")
+    private Baseline baseline;
+
+    @Option(names = {"--cache"}, paramLabel = "<directory>",
+        description = "With --base, keep the model of the commit in this directory and use it again")
+    private Path cacheDirectory;
 
     @Option(names = {"--current"}, description = "Model file to compare, instead of scanning the project")
     private Path currentFile;
@@ -60,8 +66,7 @@ public class DiffCommand implements Callable<Integer> {
     @Override
     public Integer call() {
         try {
-            ArchitectureModel baseline = read(baselineFile);
-            List<ModelChange> changes = ModelDiff.compare(baseline, currentModel());
+            List<ModelChange> changes = ModelDiff.compare(baselineModel(), currentModel());
             String report = DiffReport.toMarkdown(changes);
 
             if (outputFile != null) {
@@ -88,17 +93,46 @@ public class DiffCommand implements Callable<Integer> {
         }
     }
 
+    private ArchitectureModel baselineModel() throws Exception {
+        if (baseline.file != null) {
+            return read(baseline.file);
+        }
+        GitBase base = GitBase.find(projectPath, baseline.ref);
+        System.err.println("Comparing with " + base.description());
+        Path cached = cacheDirectory == null ? null : cacheDirectory.resolve(base.commit() + ".json");
+        if (cached != null && Files.isRegularFile(cached)) {
+            return read(cached);
+        }
+        ArchitectureModel model = base.scan(System.err);
+        if (cached != null) {
+            Files.createDirectories(cacheDirectory);
+            // Moved into place, so another process never reads half a file
+            Path temporary = Files.createTempFile(cacheDirectory, "model", ".tmp");
+            Files.writeString(temporary, ModelJson.write(model));
+            Files.move(temporary, cached, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return model;
+    }
+
     private ArchitectureModel currentModel() throws Exception {
         if (currentFile != null) {
             return read(currentFile);
         }
         // Progress goes to standard error, so standard output only has the report
         ProjectScanner scanner = new ProjectScanner(projectPath, System.err);
-        ArchitectureModel model = scanner.scan(scanner.loadConfig(configPath));
-        if (!scanner.failures().isEmpty()) {
-            throw new IllegalStateException("the scan is incomplete. " + String.join(". ", scanner.failures()));
-        }
-        return model;
+        return scanner.scanCompletely(scanner.loadConfig(configPath));
+    }
+
+    /** What to compare with. */
+    private static final class Baseline {
+
+        @Option(names = {"-b", "--baseline"}, description = "Model file to compare with")
+        private Path file;
+
+        @Option(names = {"--base"}, paramLabel = "<ref>",
+            description = "Git branch, tag or commit to compare with. The commit where the current branch left it is used. "
+                + "\"auto\" means the main branch.")
+        private String ref;
     }
 
     private static ArchitectureModel read(Path file) throws Exception {

@@ -5,6 +5,7 @@ import java.io.PrintStream;
 import java.util.List;
 import com.docarchitect.cli.InitCommand;
 import com.docarchitect.cli.ListCommand;
+import com.docarchitect.cli.McpCommand;
 import com.docarchitect.cli.ScanCommand;
 import com.docarchitect.cli.GenerateCommand;
 import com.docarchitect.cli.ValidateCommand;
@@ -66,7 +67,8 @@ import ch.qos.logback.classic.Level;
         GenerateCommand.class,
         ListCommand.class,
         ValidateCommand.class,
-        DiffCommand.class
+        DiffCommand.class,
+        McpCommand.class
     }
 )
 public class DocArchitectCLI implements Runnable {
