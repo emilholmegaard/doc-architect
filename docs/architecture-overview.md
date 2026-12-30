@@ -126,6 +126,8 @@ docs/architecture/
 └── integration/       # Sokrates scope
 ```
 
+Mermaid refuses very large diagrams, so doc-architect shortens them. A dependency graph with more than 400 arrows keeps the relationships between components first, and then the libraries that most components use. A note under the diagram says what is missing and where to find it.
+
 ## Design Principles
 
 ### 1. **Plugin Architecture**

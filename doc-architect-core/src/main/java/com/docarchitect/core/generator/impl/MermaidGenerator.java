@@ -9,7 +9,6 @@ import com.docarchitect.core.util.EntityLookup;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -26,10 +25,8 @@ import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.ComponentType;
 import com.docarchitect.core.model.DataEntity;
-import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
-import com.docarchitect.core.model.RelationshipType;
 
 /**
  * Generates Mermaid diagram definitions from architecture models.
@@ -106,12 +103,11 @@ public class MermaidGenerator implements DiagramGenerator {
     private static final String EXTERNAL_ID_PREFIX = "external_";
 
     /** Mermaid refuses diagrams with more than 50,000 characters. */
-    private static final int MAX_DIAGRAM_LENGTH = 48_000;
+    static final int MAX_DIAGRAM_LENGTH = 48_000;
     private static final String GRAPHQL_TYPE_PREFIX = "graphql-";
 
     // Placeholder nodes for empty graphs
     private static final String NO_COMPONENTS_NODE = "  A[No components found]\n";
-    private static final String NO_DEPENDENCIES_NODE = "  A[No dependencies found]\n";
     private static final String NO_MESSAGE_FLOWS_NODE = "  A[No message flows found]\n";
     private static final String NO_API_ENDPOINTS_NODE = "  participant Client\n  participant System\n  Note over Client,System: No API endpoints found\n";
 
@@ -160,7 +156,7 @@ public class MermaidGenerator implements DiagramGenerator {
             case C4_CONTEXT -> generateC4Context(model, config);
             case C4_CONTAINER -> generateC4Container(model, config);
             case C4_COMPONENT -> generateC4Component(model, config);
-            case DEPENDENCY_GRAPH -> generateDependencyGraph(model, config);
+            case DEPENDENCY_GRAPH -> DependencyDiagram.create(model);
             case PACKAGE_DEPENDENCIES -> PackageDiagram.create(model);
             case ER_DIAGRAM -> generateErDiagram(model, config);
             case MESSAGE_FLOW -> generateMessageFlow(model, config);
@@ -445,94 +441,6 @@ public class MermaidGenerator implements DiagramGenerator {
             sb.append("  Rel(").append(sanitizeId(rel.sourceId())).append(", ")
                 .append(sanitizeId(rel.targetId())).append(", \"")
                 .append(escape(desc)).append("\")\n");
-        }
-    }
-
-    /**
-     * Generates a dependency graph as a flowchart.
-     *
-     * <p>The dependency graph shows both component-to-component relationships
-     * and external library dependencies. Component nodes are solid, while
-     * relationships are shown with different line styles (solid for dependencies,
-     * dotted for component relationships).
-     *
-     * @param model the architecture model containing components and dependencies
-     * @param config generator configuration (currently unused for dependency graphs)
-     * @return Markdown-formatted Mermaid diagram
-     */
-    private String generateDependencyGraph(ArchitectureModel model, GeneratorConfig config) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(MARKDOWN_HEADER_PREFIX).append("Dependency Graph").append(MARKDOWN_NEWLINE.repeat(2));
-        sb.append(CODE_BLOCK_START);
-        sb.append(GRAPH_LR);
-
-        if (model.components().isEmpty() && model.dependencies().isEmpty()) {
-            sb.append(NO_DEPENDENCIES_NODE);
-        } else {
-            Set<String> addedNodes = new HashSet<>();
-            appendComponentNodes(sb, model.components(), addedNodes);
-            appendDependencyEdges(sb, model.dependencies(), addedNodes);
-            EntityLookup entities = new EntityLookup(model.dataEntities());
-            appendComponentRelationshipEdges(sb, model.relationships().stream()
-                .filter(relationship -> relationship.type() != RelationshipType.IMPORTS)
-                .filter(relationship -> !entities.connectsEntities(relationship)).toList());
-        }
-
-        sb.append(CODE_BLOCK_END);
-        return sb.toString();
-    }
-
-    /**
-     * Appends component nodes to the dependency graph.
-     *
-     * @param sb the string builder
-     * @param components list of components to render as nodes
-     * @param addedNodes set to track which nodes have been added
-     */
-    private void appendComponentNodes(StringBuilder sb, List<Component> components, Set<String> addedNodes) {
-        for (Component comp : components) {
-            String nodeId = sanitizeId(comp.id());
-            addedNodes.add(nodeId);
-            sb.append("  ").append(nodeId).append("[\"").append(escape(comp.name())).append("\"]\n");
-        }
-    }
-
-    /**
-     * Appends dependency edges to the graph, creating nodes for external dependencies.
-     *
-     * @param sb the string builder
-     * @param dependencies list of dependencies to render as edges
-     * @param addedNodes set to track which nodes have been added
-     */
-    private void appendDependencyEdges(StringBuilder sb, List<Dependency> dependencies, Set<String> addedNodes) {
-        Map<String, List<Dependency>> depsByComponent = dependencies.stream()
-            .collect(Collectors.groupingBy(Dependency::sourceComponentId));
-
-        for (Map.Entry<String, List<Dependency>> entry : depsByComponent.entrySet()) {
-            String sourceId = sanitizeId(entry.getKey());
-            for (Dependency dep : entry.getValue()) {
-                String targetId = sanitizeId(dep.artifactId());
-                if (!addedNodes.contains(targetId)) {
-                    sb.append("  ").append(targetId).append("[\"")
-                        .append(escape(dep.artifactId())).append("\"]\n");
-                    addedNodes.add(targetId);
-                }
-                sb.append("  ").append(sourceId).append(" --> ").append(targetId).append("\n");
-            }
-        }
-    }
-
-    /**
-     * Appends component-to-component relationships as dotted lines.
-     *
-     * @param sb the string builder
-     * @param relationships list of relationships to render
-     */
-    private void appendComponentRelationshipEdges(StringBuilder sb, List<Relationship> relationships) {
-        for (Relationship rel : relationships) {
-            String sourceId = sanitizeId(rel.sourceId());
-            String targetId = sanitizeId(rel.targetId());
-            sb.append("  ").append(sourceId).append(" -.-> ").append(targetId).append("\n");
         }
     }
 
@@ -1064,7 +972,7 @@ public class MermaidGenerator implements DiagramGenerator {
      * @param id the identifier to sanitize (may be null)
      * @return sanitized identifier, or "unknown" if input is null
      */
-    private String sanitizeId(String id) {
+    static String sanitizeId(String id) {
         if (id == null) {
             return "unknown";
         }
@@ -1099,7 +1007,7 @@ public class MermaidGenerator implements DiagramGenerator {
      * @param text the text to escape (may be null)
      * @return escaped text, or empty string if input is null
      */
-    private String escape(String text) {
+    static String escape(String text) {
         if (text == null) {
             return "";
         }
