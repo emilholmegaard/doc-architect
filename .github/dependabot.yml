@@ -85,18 +85,3 @@ updates:
       # Pinned by mkdocs-techdocs-core
       - dependency-name: "mkdocs"
       - dependency-name: "mkdocs-material"
-
-  # Test fixtures: only security updates (see docs/adrs/027-dependency-updates.md)
-  - package-ecosystem: "pip"
-    directories:
-      - "/doc-architect-cli/src/test/resources/fixtures/python-fastapi"
-      - "/doc-architect-core/src/test/resources/test-projects/python-project"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 0
-    labels:
-      - "dependencies"
-      - "python"
-    commit-message:
-      prefix: "chore(deps)"
-      include: "scope"
