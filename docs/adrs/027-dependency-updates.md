@@ -25,8 +25,9 @@ tags:
 Dependabot opened one pull request for each dependency, and they conflicted with each other. The repository also has small
 example projects as test fixtures. They are never installed, but their dependencies cause security alerts.
 
-The dependency graph of a directory that isn't in `dependabot.yml` can also be outdated. Nine alerts stayed open for a Python
-fixture after its dependencies had been updated.
+GitHub's dependency graph for a Python fixture can also be outdated. Nine alerts stayed open after the fixture had been updated,
+because the graph wasn't refreshed. A later change to a fixture's own dependency file did start a refresh, but a change to
+`dependabot.yml` didn't.
 
 ---
 
@@ -34,8 +35,8 @@ fixture after its dependencies had been updated.
 
 - Minor and patch updates are grouped, with one pull request for each ecosystem. Major updates get their own.
 - Java stays on the LTS version from [ADR-020](020-upgrade-java-21-to-25.md), so major updates of the Java image are ignored.
-- The Python fixtures are listed in `dependabot.yml` with `open-pull-requests-limit: 0`. This turns off version updates but
-  keeps security updates.
+- The Python fixtures aren't listed in `dependabot.yml`, so they get no version updates. Dependabot still tries to make
+  security updates for them.
 - Alerts in fixtures are fixed by updating the fixture, and aren't dismissed.
 
 ---
@@ -51,4 +52,4 @@ fixture after its dependencies had been updated.
 ## Consequences
 
 - An open alert is a reason to act, wherever it is.
-- New Python fixtures must be added to `dependabot.yml`.
+- If an alert stays open after an update, compare the versions in the dependency graph with the file, and change the file again.
