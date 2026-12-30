@@ -11,8 +11,8 @@
     <packaging>jar</packaging>
 
     <properties>
-        <spring.version>6.1.0</spring.version>
-        <jackson.version>2.16.0</jackson.version>
+        <spring.version>6.2.12</spring.version>
+        <jackson.version>2.18.13</jackson.version>
     </properties>
 
     <dependencies>
