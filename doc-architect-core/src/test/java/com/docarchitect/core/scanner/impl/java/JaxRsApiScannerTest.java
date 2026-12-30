@@ -134,7 +134,7 @@ class JaxRsApiScannerTest extends ScannerTestBase {
             .findFirst()
             .orElseThrow();
 
-        assertThat(getEndpoint.path()).isEqualTo("/api/products/id");
+        assertThat(getEndpoint.path()).isEqualTo("/api/products/{id}");
         assertThat(getEndpoint.method()).isEqualTo("GET");
         assertThat(getEndpoint.requestSchema()).isEqualTo("PathParam:id:Long");
 
@@ -143,7 +143,7 @@ class JaxRsApiScannerTest extends ScannerTestBase {
             .findFirst()
             .orElseThrow();
 
-        assertThat(deleteEndpoint.path()).isEqualTo("/api/products/id");
+        assertThat(deleteEndpoint.path()).isEqualTo("/api/products/{id}");
         assertThat(deleteEndpoint.method()).isEqualTo("DELETE");
     }
 
@@ -194,11 +194,11 @@ class JaxRsApiScannerTest extends ScannerTestBase {
         assertThat(result.apiEndpoints())
             .extracting(ApiEndpoint::path)
             .containsExactlyInAnyOrder(
-                "/admin/realms/realm/users",
-                "/admin/realms/realm/users",
-                "/admin/realms/realm/users/id",
-                "/admin/realms/realm/users/id",
-                "/admin/realms/realm/users/id"
+                "/admin/realms/{realm}/users",
+                "/admin/realms/{realm}/users",
+                "/admin/realms/{realm}/users/{id}",
+                "/admin/realms/{realm}/users/{id}",
+                "/admin/realms/{realm}/users/{id}"
             );
 
         // Verify HTTP methods
@@ -208,7 +208,7 @@ class JaxRsApiScannerTest extends ScannerTestBase {
 
         // Verify query parameter detection
         ApiEndpoint listEndpoint = result.apiEndpoints().stream()
-            .filter(e -> "GET".equals(e.method()) && "/admin/realms/realm/users".equals(e.path()))
+            .filter(e -> "GET".equals(e.method()) && "/admin/realms/{realm}/users".equals(e.path()))
             .findFirst()
             .orElseThrow();
 
@@ -548,7 +548,8 @@ class JaxRsApiScannerTest extends ScannerTestBase {
             """);
 
         // When: Scanner is executed
-        ScanResult result = scanner.scan(context);
+        assertThat(scanner.scan(context).apiEndpoints()).as("test code is skipped by default").isEmpty();
+        ScanResult result = scanner.scan(createContextWithTestCode());
 
         // Then: Should detect the endpoint even in test directory
         assertThat(result.success()).isTrue();

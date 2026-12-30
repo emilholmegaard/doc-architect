@@ -7,7 +7,9 @@ import com.docarchitect.core.scanner.ConfidenceLevel;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 
+import java.nio.file.Path;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Utility for calculating quality metrics from scan results.
@@ -28,17 +30,24 @@ public final class QualityMetricsCalculator {
      *
      * @param scanResults map of scanner ID to scan result
      * @param context scan context
+     * @param scannedPatterns file patterns of the scanners that ran
      * @return quality report
      */
     public static ScanQualityReport calculateQualityReport(
         Map<String, ScanResult> scanResults,
-        ScanContext context
+        ScanContext context,
+        Set<String> scannedPatterns
     ) {
-        // Calculate file statistics
-        int totalFilesInProject = estimateTotalFiles(context);
-        int filesAnalyzed = calculateFilesAnalyzed(scanResults);
-        // Ensure filesSkipped is non-negative (analyzedfiles can exceed total due to scanner overlap)
-        int filesSkipped = Math.max(0, totalFilesInProject - filesAnalyzed);
+        // Several scanners read the same file, so count unique files instead of adding up their statistics
+        Set<Path> filesCovered = scannedPatterns.stream()
+            .flatMap(context::findFiles)
+            .collect(Collectors.toSet());
+        Set<Path> allFiles = findCommonFiles(context);
+        allFiles.addAll(filesCovered);
+
+        int totalFilesInProject = allFiles.size();
+        int filesAnalyzed = filesCovered.size();
+        int filesSkipped = totalFilesInProject - filesAnalyzed;
 
         // Calculate coverage by component
         Map<String, ArchitectureComponentMetrics> coverageByComponent =
@@ -62,15 +71,15 @@ public final class QualityMetricsCalculator {
     }
 
     /**
-     * Estimate total number of files in project based on context.
+     * Finds the project's source and configuration files.
      *
      * <p>This is a heuristic estimate using glob patterns for common file types.</p>
      *
      * @param context scan context
-     * @return estimated total file count
+     * @return unique files
      */
-    private static int estimateTotalFiles(ScanContext context) {
-        Set<String> uniqueFiles = new HashSet<>();
+    private static Set<Path> findCommonFiles(ScanContext context) {
+        Set<Path> uniqueFiles = new HashSet<>();
 
         // Common file patterns
         String[] patterns = {
@@ -80,25 +89,10 @@ public final class QualityMetricsCalculator {
         };
 
         for (String pattern : patterns) {
-            context.findFiles(pattern).forEach(path -> uniqueFiles.add(path.toString()));
+            context.findFiles(pattern).forEach(uniqueFiles::add);
         }
 
-        return uniqueFiles.size();
-    }
-
-    /**
-     * Calculate total number of files analyzed across all scanners.
-     *
-     * @param scanResults scan results
-     * @return total files analyzed
-     */
-    private static int calculateFilesAnalyzed(Map<String, ScanResult> scanResults) {
-        return scanResults.values().stream()
-            .filter(ScanResult::success)
-            .map(ScanResult::statistics)
-            .filter(Objects::nonNull)
-            .mapToInt(stats -> stats.filesScanned())
-            .sum();
+        return uniqueFiles;
     }
 
     /**

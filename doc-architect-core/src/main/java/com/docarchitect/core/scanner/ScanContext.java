@@ -1,13 +1,13 @@
 package com.docarchitect.core.scanner;
 
+import com.docarchitect.core.util.FileUtils;
+
 import java.io.IOException;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.PathMatcher;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -28,6 +28,12 @@ public record ScanContext(
     Map<String, String> settings,
     Map<String, ScanResult> previousResults
 ) {
+    /** Setting that includes test code in scans when "true". Test code is skipped by default. */
+    public static final String SETTING_INCLUDE_TEST_CODE = "includeTestCode";
+
+    /** Configuration key for a list of glob patterns that replace the default test code patterns. */
+    public static final String CONFIG_TEST_CODE_PATTERNS = "testCodePatterns";
+
     /**
      * Compact constructor with validation.
      */
@@ -56,21 +62,22 @@ public record ScanContext(
      * @return stream of matching file paths
      */
     public Stream<Path> findFiles(String pattern) {
-        PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + pattern);
+        Predicate<Path> matcher = FileUtils.globMatcher(pattern);
+        boolean includeTestCode = Boolean.parseBoolean(settings.get(SETTING_INCLUDE_TEST_CODE));
+        List<String> testCodePatterns = getConfig(CONFIG_TEST_CODE_PATTERNS);
 
         return sourcePaths.stream()
             .flatMap(sourcePath -> {
                 try {
-                    return Files.walk(sourcePath)
-                        .filter(Files::isRegularFile)
-                        .filter(path -> {
-                            Path relativePath = rootPath.relativize(path);
-                            return matcher.matches(relativePath);
-                        });
+                    return FileUtils.listSourceFiles(sourcePath).stream()
+                        .filter(path -> matcher.test(sourcePath.relativize(path)))
+                        .filter(path -> includeTestCode
+                            || !FileUtils.isTestFile(sourcePath.relativize(path), testCodePatterns));
                 } catch (IOException e) {
                     return Stream.empty();
                 }
-            });
+            })
+            .distinct();
     }
 
     /**

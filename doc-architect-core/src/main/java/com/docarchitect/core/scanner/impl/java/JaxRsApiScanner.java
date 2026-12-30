@@ -109,6 +109,7 @@ public class JaxRsApiScanner extends AbstractJavaParserScanner {
 
     private static final String VALUE_ATTRIBUTE = "value";
     private static final String PATH_REGEX = "[\"'{}\\[\\]]";
+    private static final Pattern STRING_LITERAL = Pattern.compile("\"([^\"]*)\"");
     private static final String PATH_SEPARATOR = "/";
 
     private static final Set<String> HTTP_METHOD_ANNOTATIONS = Set.of(
@@ -677,6 +678,11 @@ public class JaxRsApiScanner extends AbstractJavaParserScanner {
      * @return cleaned path
      */
     private String cleanPath(String path) {
+        Matcher literal = STRING_LITERAL.matcher(path);
+        if (literal.find()) {
+            // Keep path variables, but drop their regular expressions: {id:[0-9]+} becomes {id}
+            return literal.group(1).replaceAll("\\{\\s*(\\w+)\\s*:(?:[^{}]|\\{[^{}]*\\})*\\}", "{$1}").trim();
+        }
         return path.replaceAll(PATH_REGEX, "").trim();
     }
 

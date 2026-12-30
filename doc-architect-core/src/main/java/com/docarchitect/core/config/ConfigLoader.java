@@ -63,6 +63,17 @@ public class ConfigLoader {
     }
 
     /**
+     * Parses a YAML configuration file without falling back to defaults.
+     *
+     * @param configPath path to {@code docarchitect.yaml}
+     * @return parsed configuration
+     * @throws IOException if the file can't be read or isn't a valid configuration
+     */
+    public static ProjectConfig parse(Path configPath) throws IOException {
+        return YAML_MAPPER.readValue(configPath.toFile(), ProjectConfig.class);
+    }
+
+    /**
      * Loads configuration from a YAML file, or returns defaults if not found.
      *
      * <p>Convenience method that never throws - always returns a valid config.

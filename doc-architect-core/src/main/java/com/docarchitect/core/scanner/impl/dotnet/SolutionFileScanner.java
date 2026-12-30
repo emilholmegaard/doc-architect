@@ -106,7 +106,7 @@ public class SolutionFileScanner extends AbstractRegexScanner {
         List<Path> slnFiles = Stream.concat(
             context.findFiles(SLN_FILE_PATTERN_NESTED),
             context.findFiles(SLN_FILE_PATTERN_ROOT)
-        ).toList();
+        ).distinct().toList();
 
         if (slnFiles.isEmpty()) {
             log.debug("No .sln files found");

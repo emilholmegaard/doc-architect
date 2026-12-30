@@ -1,5 +1,8 @@
 package com.docarchitect;
 
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.util.List;
 import com.docarchitect.cli.InitCommand;
 import com.docarchitect.cli.ListCommand;
 import com.docarchitect.cli.ScanCommand;
@@ -78,8 +81,6 @@ public class DocArchitectCLI implements Runnable {
 
     @Override
     public void run() {
-        configureLogging();
-
         if (quiet) {
             return; // Suppress banner in quiet mode
         }
@@ -92,18 +93,18 @@ public class DocArchitectCLI implements Runnable {
     }
 
     /**
-     * Configures logging level based on global options.
+     * Applies the global options, which also affect subcommands.
+     *
+     * <p>Without options, the levels from the logging configuration and environment stay in effect.
      */
     private void configureLogging() {
-        ch.qos.logback.classic.Logger root =
-            (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
-
-        if (quiet) {
-            root.setLevel(Level.ERROR);
-        } else if (verbose) {
-            root.setLevel(Level.DEBUG);
-        } else {
-            root.setLevel(Level.INFO);
+        if (!quiet && !verbose) {
+            return;
+        }
+        Level level = quiet ? Level.ERROR : Level.DEBUG;
+        for (String name : List.of(Logger.ROOT_LOGGER_NAME, "com.docarchitect.core.scanner",
+            "com.docarchitect.core.generator", "com.docarchitect.core.renderer")) {
+            ((ch.qos.logback.classic.Logger) LoggerFactory.getLogger(name)).setLevel(level);
         }
     }
 
@@ -126,12 +127,35 @@ public class DocArchitectCLI implements Runnable {
     }
 
     /**
+     * Runs a command.
+     *
+     * @param args command-line arguments
+     * @return exit code
+     */
+    static int execute(String... args) {
+        DocArchitectCLI cli = new DocArchitectCLI();
+        PrintStream standardOut = System.out;
+        CommandLine commandLine = new CommandLine(cli);
+        commandLine.setExecutionStrategy(parseResult -> {
+            cli.configureLogging();
+            if (cli.quiet) {
+                System.setOut(new PrintStream(OutputStream.nullOutputStream()));
+            }
+            return new CommandLine.RunLast().execute(parseResult);
+        });
+        try {
+            return commandLine.execute(args);
+        } finally {
+            System.setOut(standardOut);
+        }
+    }
+
+    /**
      * Main entry point.
      *
      * @param args command-line arguments
      */
     public static void main(String[] args) {
-        int exitCode = new CommandLine(new DocArchitectCLI()).execute(args);
-        System.exit(exitCode);
+        System.exit(execute(args));
     }
 }

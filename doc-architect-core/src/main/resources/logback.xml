@@ -12,6 +12,8 @@
 
     <!-- Console Appender (for CLI usage) -->
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <!-- Standard output is for command results, such as the diff report -->
+        <target>System.err</target>
         <encoder>
             <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
         </encoder>

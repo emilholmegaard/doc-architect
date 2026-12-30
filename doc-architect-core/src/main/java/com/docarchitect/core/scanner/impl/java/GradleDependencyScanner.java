@@ -3,6 +3,7 @@ package com.docarchitect.core.scanner.impl.java;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
@@ -144,7 +145,7 @@ public class GradleDependencyScanner extends AbstractRegexScanner {
         List<Component> components = new ArrayList<>();
 
         // Find all build.gradle and build.gradle.kts files
-        List<Path> gradleFiles = new ArrayList<>();
+        Set<Path> gradleFiles = new LinkedHashSet<>();
         gradleFiles.addAll(context.findFiles(BUILD_GRADLE_GROOVY_PATTERN).toList());
         gradleFiles.addAll(context.findFiles(BUILD_GRADLE_KTS_PATTERN).toList());
 

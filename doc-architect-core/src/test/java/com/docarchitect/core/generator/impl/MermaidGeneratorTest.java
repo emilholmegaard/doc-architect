@@ -115,12 +115,16 @@ class MermaidGeneratorTest {
             "Manages users", "Spring Boot", "repo1", Map.of()
         );
 
+        Component database = new Component(
+            "db1", "UserDatabase", ComponentType.SERVICE, "Stores users", "PostgreSQL", "repo1", Map.of()
+        );
+
         Relationship rel = new Relationship(
             "svc1", "db1", RelationshipType.USES, "Stores data", "JDBC"
         );
 
         ArchitectureModel model = new ArchitectureModel(
-            "TestProject", "1.0", List.of(), List.of(service), List.of(),
+            "TestProject", "1.0", List.of(), List.of(service, database), List.of(),
             List.of(rel), List.of(), List.of(), List.of(), null, null
         );
 

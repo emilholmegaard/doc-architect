@@ -226,17 +226,17 @@ echo "  - processed-topic (Kafka producer)"
 echo ""
 
 # Check for specific patterns in output files
-if [ -f "output/messaging-validation/message-flows.md" ]; then
+if [ -f "output/messaging-validation/messaging/message-flow.md" ]; then
     echo "Checking message-flows.md for specific queues/topics..."
 
-    if grep -q "validation-queue" "output/messaging-validation/message-flows.md"; then
+    if grep -q "validation-queue" "output/messaging-validation/messaging/message-flow.md"; then
         echo "✓ Found validation-queue"
     else
         echo "✗ Missing validation-queue"
         VALIDATION_PASSED=false
     fi
 
-    if grep -q "validation-topic" "output/messaging-validation/message-flows.md"; then
+    if grep -q "validation-topic" "output/messaging-validation/messaging/message-flow.md"; then
         echo "✓ Found validation-topic"
     else
         echo "✗ Missing validation-topic"

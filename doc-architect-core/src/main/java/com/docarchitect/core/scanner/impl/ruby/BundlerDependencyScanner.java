@@ -161,7 +161,7 @@ public class BundlerDependencyScanner extends AbstractRegexScanner {
         List<Dependency> dependencies = new ArrayList<>();
 
         // Find Gemfile
-        List<Path> gemfiles = new ArrayList<>();
+        Set<Path> gemfiles = new LinkedHashSet<>();
         context.findFiles(GEMFILE_NAME).forEach(gemfiles::add);
         context.findFiles(GEMFILE_PATTERN).forEach(gemfiles::add);
 

@@ -28,6 +28,16 @@ This guide explains how to use DocArchitect with Docker for local development, t
      doc-architect:local scan /workspace --output /output
    ```
 
+3. **Or work directly in the project:**
+   ```bash
+   docker run --rm --user "$(id -u):$(id -g)" \
+     -v /path/to/your/project:/workspace \
+     doc-architect:local scan
+   ```
+
+   The container starts in `/workspace`, so `init`, `validate`, `scan` and `diff` work there without a path.
+   Documentation goes to `docs/architecture` in the project unless you change `output.directory`.
+
 ### Using Docker Compose
 
 Docker Compose provides a complete environment for local development and testing with databases and message brokers.
@@ -100,13 +110,13 @@ docker run --rm \
 
 The Dockerfile uses a multi-stage build to optimize image size:
 
-1. **Build Stage**: Compiles the application using Maven and Eclipse Temurin JDK 21
-2. **Runtime Stage**: Creates a minimal runtime image with JRE 21 and necessary tools (Git, Bash)
+1. **Build Stage**: Compiles the application using Maven and Eclipse Temurin JDK 25
+2. **Runtime Stage**: Creates a minimal runtime image with JRE 25 and necessary tools (Git, Bash)
 
 ### Image Size
 
 - Target size: **< 200MB**
-- Base image: `eclipse-temurin:21-jre-alpine`
+- Base image: `eclipse-temurin:25-jre-alpine`
 - Non-root user: `docarchitect`
 
 ### Security Features
@@ -207,24 +217,15 @@ docker run --rm -m 4g \
 
 **Problem**: Scanning takes too long
 
-**Solution**: Use CI mode for faster execution:
-```bash
-docker run --rm \
-  -v $(pwd):/workspace:ro \
-  -v $(pwd)/output:/output \
-  doc-architect:local scan /workspace --output /output --ci-mode
+**Solution**: Limit the scan to the directories and technologies you need in `docarchitect.yaml`:
+```yaml
+repositories:
+  - name: "orders"
+    path: "./services/orders"
+
+scanners:
+  groups: [java, schema]
 ```
-
-## Performance Benchmarks
-
-Expected performance on typical projects:
-
-| Project Size | CI Mode | Full Scan |
-|--------------|---------|-----------|
-| Small (< 10 files) | < 5s | < 10s |
-| Medium (10-100 files) | < 15s | < 30s |
-| Large (100-1000 files) | < 30s | < 2min |
-| Very Large (> 1000 files) | < 60s | < 5min |
 
 ## Support
 

@@ -125,7 +125,7 @@ check_not_contains() {
 # Helper function to validate ER diagram has reasonable PK markers
 validate_er_diagram_quality() {
     local project=$1
-    local er_file="output/$project/er-diagram.md"
+    local er_file="output/$project/data/er-diagram.md"
 
     echo ""
     echo -e "${BLUE}Validating ER Diagram Quality${NC}"
@@ -190,16 +190,16 @@ validate_piggymetrics() {
     # Content validation - Check for known endpoints
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    check_contains "output/piggymetrics/api-catalog.md" "GET /recipients/current" "Notification endpoint"
-    check_contains "output/piggymetrics/api-catalog.md" "POST /users" "User creation endpoint"
-    check_contains "output/piggymetrics/api-catalog.md" "GET /current" "Current account endpoint"
+    check_contains "output/piggymetrics/api/api-catalog.md" "GET /recipients/current" "Notification endpoint"
+    check_contains "output/piggymetrics/api/api-catalog.md" "POST /users" "User creation endpoint"
+    check_contains "output/piggymetrics/api/api-catalog.md" "GET /current" "Current account endpoint"
 
     # Content validation - Check for MongoDB entities
     echo ""
     echo -e "${BLUE}Validating Data Entities${NC}"
-    if [ -f "output/piggymetrics/er-diagram.md" ]; then
-        check_contains "output/piggymetrics/er-diagram.md" "DATAPOINT\|DataPoint" "DataPoint entity"
-        check_contains "output/piggymetrics/er-diagram.md" "USER\|User" "User entity"
+    if [ -f "output/piggymetrics/data/er-diagram.md" ]; then
+        check_contains "output/piggymetrics/data/er-diagram.md" "DATAPOINT\|DataPoint" "DataPoint entity"
+        check_contains "output/piggymetrics/data/er-diagram.md" "USER\|User" "User entity"
     else
         echo -e "${RED}✗ FAIL: ER diagram not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -223,9 +223,9 @@ validate_eshopweb() {
     # Content validation - Check for known controllers
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/eshopweb/api-catalog.md" ]; then
-        check_contains "output/eshopweb/api-catalog.md" "OrderController\|/api/order" "Order API"
-        check_contains "output/eshopweb/api-catalog.md" "CatalogController\|/api/catalog" "Catalog API"
+    if [ -f "output/eshopweb/api/api-catalog.md" ]; then
+        check_contains "output/eshopweb/api/api-catalog.md" "OrderController\|/api/order" "Order API"
+        check_contains "output/eshopweb/api/api-catalog.md" "CatalogController\|/api/catalog" "Catalog API"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -235,10 +235,10 @@ validate_eshopweb() {
     # Content validation - Check for known entities
     echo ""
     echo -e "${BLUE}Validating Data Entities${NC}"
-    if [ -f "output/eshopweb/er-diagram.md" ]; then
-        check_contains "output/eshopweb/er-diagram.md" "ORDER\|Order" "Order entity"
-        check_contains "output/eshopweb/er-diagram.md" "CATALOGITEM\|CatalogItem" "CatalogItem entity"
-        check_contains "output/eshopweb/er-diagram.md" "BASKET\|Basket" "Basket entity"
+    if [ -f "output/eshopweb/data/er-diagram.md" ]; then
+        check_contains "output/eshopweb/data/er-diagram.md" "ORDER\|Order" "Order entity"
+        check_contains "output/eshopweb/data/er-diagram.md" "CATALOGITEM\|CatalogItem" "CatalogItem entity"
+        check_contains "output/eshopweb/data/er-diagram.md" "BASKET\|Basket" "Basket entity"
     else
         echo -e "${RED}✗ FAIL: ER diagram not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -251,8 +251,8 @@ validate_eshopweb() {
     # Dependency validation - Check for known NuGet packages
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/eshopweb/dependency-graph.md" ]; then
-        check_contains "output/eshopweb/dependency-graph.md" "MediatR\|EntityFrameworkCore\|AutoMapper" "Common NuGet packages"
+    if [ -f "output/eshopweb/dependencies/dependency-graph.md" ]; then
+        check_contains "output/eshopweb/dependencies/dependency-graph.md" "MediatR\|EntityFrameworkCore\|AutoMapper" "Common NuGet packages"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -276,9 +276,9 @@ validate_fastapi() {
     # Content validation - Check for known routes
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/fastapi/api-catalog.md" ]; then
-        check_contains "output/fastapi/api-catalog.md" "/users\|/items" "User/Item routes"
-        check_contains "output/fastapi/api-catalog.md" "GET\|POST" "HTTP methods"
+    if [ -f "output/fastapi/api/api-catalog.md" ]; then
+        check_contains "output/fastapi/api/api-catalog.md" "/users\|/items" "User/Item routes"
+        check_contains "output/fastapi/api/api-catalog.md" "GET\|POST" "HTTP methods"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -288,16 +288,16 @@ validate_fastapi() {
     # Content validation - Check for actual SQLModel tables
     echo ""
     echo -e "${BLUE}Validating Data Entities (SQLModel)${NC}"
-    if [ -f "output/fastapi/er-diagram.md" ]; then
-        check_contains "output/fastapi/er-diagram.md" "USER" "User table"
-        check_contains "output/fastapi/er-diagram.md" "ITEM" "Item table"
+    if [ -f "output/fastapi/data/er-diagram.md" ]; then
+        check_contains "output/fastapi/data/er-diagram.md" "USER" "User table"
+        check_contains "output/fastapi/data/er-diagram.md" "ITEM" "Item table"
 
         # CRITICAL: Should NOT contain Pydantic schemas (these are NOT database tables)
-        check_not_contains "output/fastapi/er-diagram.md" "USER_CREATE\|USERCREATE" "UserCreate schema (NOT a table)"
-        check_not_contains "output/fastapi/er-diagram.md" "USER_UPDATE\|USERUPDATE" "UserUpdate schema (NOT a table)"
-        check_not_contains "output/fastapi/er-diagram.md" "ITEM_CREATE\|ITEMCREATE" "ItemCreate schema (NOT a table)"
-        check_not_contains "output/fastapi/er-diagram.md" "ITEM_UPDATE\|ITEMUPDATE" "ItemUpdate schema (NOT a table)"
-        check_not_contains "output/fastapi/er-diagram.md" "TOKEN\|MESSAGE" "Token/Message schemas (NOT tables)"
+        check_not_contains "output/fastapi/data/er-diagram.md" "USER_CREATE\|USERCREATE" "UserCreate schema (NOT a table)"
+        check_not_contains "output/fastapi/data/er-diagram.md" "USER_UPDATE\|USERUPDATE" "UserUpdate schema (NOT a table)"
+        check_not_contains "output/fastapi/data/er-diagram.md" "ITEM_CREATE\|ITEMCREATE" "ItemCreate schema (NOT a table)"
+        check_not_contains "output/fastapi/data/er-diagram.md" "ITEM_UPDATE\|ITEMUPDATE" "ItemUpdate schema (NOT a table)"
+        check_not_contains "output/fastapi/data/er-diagram.md" "TOKEN\|MESSAGE" "Token/Message schemas (NOT tables)"
     else
         echo -e "${RED}✗ FAIL: ER diagram not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -307,8 +307,8 @@ validate_fastapi() {
     # Quality validation - Check ER diagram entity count
     echo ""
     echo -e "${BLUE}Validating Entity Count${NC}"
-    if [ -f "output/fastapi/er-diagram.md" ]; then
-        local entity_count=$(grep -E "^  [A-Z_]+ \{" "output/fastapi/er-diagram.md" | wc -l | tr -d ' ')
+    if [ -f "output/fastapi/data/er-diagram.md" ]; then
+        local entity_count=$(grep -E "^  [A-Z_]+ \{" "output/fastapi/data/er-diagram.md" | wc -l | tr -d ' ')
 
         ((TOTAL_CHECKS++))
 
@@ -343,9 +343,9 @@ validate_saleor() {
     # Content validation - Check for GraphQL schema
     echo ""
     echo -e "${BLUE}Validating GraphQL Content${NC}"
-    if [ -f "output/saleor/api-catalog.md" ]; then
-        check_contains "output/saleor/api-catalog.md" "Query\|Mutation\|Product\|Order" "GraphQL types"
-        check_contains "output/saleor/api-catalog.md" "GraphQL\|graphql" "GraphQL schema documentation"
+    if [ -f "output/saleor/api/api-catalog.md" ]; then
+        check_contains "output/saleor/api/api-catalog.md" "Query\|Mutation\|Product\|Order" "GraphQL types"
+        check_contains "output/saleor/api/api-catalog.md" "GraphQL\|graphql" "GraphQL schema documentation"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -355,10 +355,10 @@ validate_saleor() {
     # Content validation - Check for Django models
     echo ""
     echo -e "${BLUE}Validating Django ORM Entities${NC}"
-    if [ -f "output/saleor/er-diagram.md" ]; then
-        check_contains "output/saleor/er-diagram.md" "PRODUCT\|Product" "Product entity"
-        check_contains "output/saleor/er-diagram.md" "ORDER\|Order" "Order entity"
-        check_contains "output/saleor/er-diagram.md" "USER\|User" "User entity"
+    if [ -f "output/saleor/data/er-diagram.md" ]; then
+        check_contains "output/saleor/data/er-diagram.md" "PRODUCT\|Product" "Product entity"
+        check_contains "output/saleor/data/er-diagram.md" "ORDER\|Order" "Order entity"
+        check_contains "output/saleor/data/er-diagram.md" "USER\|User" "User entity"
     else
         echo -e "${RED}✗ FAIL: ER diagram not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -368,8 +368,8 @@ validate_saleor() {
     # Dependency validation - Check for key Python packages
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/saleor/dependency-graph.md" ]; then
-        check_contains "output/saleor/dependency-graph.md" "graphene\|django\|celery" "Key Python dependencies"
+    if [ -f "output/saleor/dependencies/dependency-graph.md" ]; then
+        check_contains "output/saleor/dependencies/dependency-graph.md" "graphene\|django\|celery" "Key Python dependencies"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -393,9 +393,9 @@ validate_keycloak() {
     # Content validation - Check for known REST endpoints
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/keycloak/api-catalog.md" ]; then
-        check_contains "output/keycloak/api-catalog.md" "realms\|users\|clients\|roles" "Keycloak API paths"
-        check_contains "output/keycloak/api-catalog.md" "GET\|POST\|PUT\|DELETE" "HTTP methods"
+    if [ -f "output/keycloak/api/api-catalog.md" ]; then
+        check_contains "output/keycloak/api/api-catalog.md" "realms\|users\|clients\|roles" "Keycloak API paths"
+        check_contains "output/keycloak/api/api-catalog.md" "GET\|POST\|PUT\|DELETE" "HTTP methods"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -405,8 +405,8 @@ validate_keycloak() {
     # Content validation - Check for known entities
     echo ""
     echo -e "${BLUE}Validating Data Entities${NC}"
-    if [ -f "output/keycloak/er-diagram.md" ]; then
-        check_contains "output/keycloak/er-diagram.md" "REALM\|Realm\|CLIENT\|Client\|USER\|User" "Core entities"
+    if [ -f "output/keycloak/data/er-diagram.md" ]; then
+        check_contains "output/keycloak/data/er-diagram.md" "REALM\|Realm\|CLIENT\|Client\|USER\|User" "Core entities"
     else
         echo -e "${RED}✗ FAIL: ER diagram not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -416,8 +416,8 @@ validate_keycloak() {
     # Dependency validation - Check for Maven modules
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/keycloak/dependency-graph.md" ]; then
-        check_contains "output/keycloak/dependency-graph.md" "quarkus\|hibernate\|jackson" "Key Java dependencies"
+    if [ -f "output/keycloak/dependencies/dependency-graph.md" ]; then
+        check_contains "output/keycloak/dependencies/dependency-graph.md" "quarkus\|hibernate\|jackson" "Key Java dependencies"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -444,9 +444,9 @@ validate_eshoponcontainers() {
     # Content validation - Check for microservice APIs
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/eshoponcontainers/api-catalog.md" ]; then
-        check_contains "output/eshoponcontainers/api-catalog.md" "catalog\|basket\|ordering\|identity" "Microservice APIs"
-        check_contains "output/eshoponcontainers/api-catalog.md" "GET\|POST\|PUT\|DELETE" "HTTP methods"
+    if [ -f "output/eshoponcontainers/api/api-catalog.md" ]; then
+        check_contains "output/eshoponcontainers/api/api-catalog.md" "catalog\|basket\|ordering\|identity" "Microservice APIs"
+        check_contains "output/eshoponcontainers/api/api-catalog.md" "GET\|POST\|PUT\|DELETE" "HTTP methods"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -456,9 +456,9 @@ validate_eshoponcontainers() {
     # Content validation - Check for known entities
     echo ""
     echo -e "${BLUE}Validating Data Entities${NC}"
-    if [ -f "output/eshoponcontainers/er-diagram.md" ]; then
-        check_contains "output/eshoponcontainers/er-diagram.md" "ORDER\|Order\|CATALOG\|Catalog\|BASKET\|Basket" "Core entities"
-        check_contains "output/eshoponcontainers/er-diagram.md" "BUYER\|Buyer\|PRODUCT\|Product" "Commerce entities"
+    if [ -f "output/eshoponcontainers/data/er-diagram.md" ]; then
+        check_contains "output/eshoponcontainers/data/er-diagram.md" "ORDER\|Order\|CATALOG\|Catalog\|BASKET\|Basket" "Core entities"
+        check_contains "output/eshoponcontainers/data/er-diagram.md" "BUYER\|Buyer\|PRODUCT\|Product" "Commerce entities"
     else
         echo -e "${RED}✗ FAIL: ER diagram not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -468,8 +468,8 @@ validate_eshoponcontainers() {
     # Dependency validation - Check for .NET packages
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/eshoponcontainers/dependency-graph.md" ]; then
-        check_contains "output/eshoponcontainers/dependency-graph.md" "EntityFrameworkCore\|MediatR\|AutoMapper" "Common .NET packages"
+    if [ -f "output/eshoponcontainers/dependencies/dependency-graph.md" ]; then
+        check_contains "output/eshoponcontainers/dependencies/dependency-graph.md" "EntityFrameworkCore\|MediatR\|AutoMapper" "Common .NET packages"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -494,8 +494,8 @@ validate_gitea() {
     # Dependency validation - Check for Go modules
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/gitea/dependency-graph.md" ]; then
-        check_contains "output/gitea/dependency-graph.md" "github.com\|golang.org" "Go module dependencies"
+    if [ -f "output/gitea/dependencies/dependency-graph.md" ]; then
+        check_contains "output/gitea/dependencies/dependency-graph.md" "github.com\|golang.org" "Go module dependencies"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -517,8 +517,8 @@ validate_linkerd2() {
     # Dependency validation - Check for Go modules
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/linkerd2/dependency-graph.md" ]; then
-        check_contains "output/linkerd2/dependency-graph.md" "github.com\|golang.org\|k8s.io" "Go/K8s dependencies"
+    if [ -f "output/linkerd2/dependencies/dependency-graph.md" ]; then
+        check_contains "output/linkerd2/dependencies/dependency-graph.md" "github.com\|golang.org\|k8s.io" "Go/K8s dependencies"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -542,8 +542,8 @@ validate_umbraco() {
     # Content validation - Check for CMS APIs
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/umbraco/api-catalog.md" ]; then
-        check_contains "output/umbraco/api-catalog.md" "content\|media\|member\|backoffice" "CMS API endpoints"
+    if [ -f "output/umbraco/api/api-catalog.md" ]; then
+        check_contains "output/umbraco/api/api-catalog.md" "content\|media\|member\|backoffice" "CMS API endpoints"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -553,8 +553,8 @@ validate_umbraco() {
     # Content validation - Check for CMS entities
     echo ""
     echo -e "${BLUE}Validating Data Entities${NC}"
-    if [ -f "output/umbraco/er-diagram.md" ]; then
-        check_contains "output/umbraco/er-diagram.md" "CONTENT\|Content\|NODE\|Node\|DOCUMENT\|Document" "CMS entities"
+    if [ -f "output/umbraco/data/er-diagram.md" ]; then
+        check_contains "output/umbraco/data/er-diagram.md" "CONTENT\|Content\|NODE\|Node\|DOCUMENT\|Document" "CMS entities"
     else
         echo -e "${RED}✗ FAIL: ER diagram not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -580,8 +580,8 @@ validate_druid() {
     # Content validation - Check for Druid APIs
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/druid/api-catalog.md" ]; then
-        check_contains "output/druid/api-catalog.md" "query\|ingest\|coordinator\|broker" "Druid API endpoints"
+    if [ -f "output/druid/api/api-catalog.md" ]; then
+        check_contains "output/druid/api/api-catalog.md" "query\|ingest\|coordinator\|broker" "Druid API endpoints"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -591,8 +591,8 @@ validate_druid() {
     # Dependency validation - Check for Maven modules
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/druid/dependency-graph.md" ]; then
-        check_contains "output/druid/dependency-graph.md" "jackson\|guava\|jetty" "Common Java dependencies"
+    if [ -f "output/druid/dependencies/dependency-graph.md" ]; then
+        check_contains "output/druid/dependencies/dependency-graph.md" "jackson\|guava\|jetty" "Common Java dependencies"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -616,8 +616,8 @@ validate_orchardcore() {
     # Content validation - Check for modular CMS APIs
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/orchardcore/api-catalog.md" ]; then
-        check_contains "output/orchardcore/api-catalog.md" "content\|module\|tenant\|admin" "Modular CMS endpoints"
+    if [ -f "output/orchardcore/api/api-catalog.md" ]; then
+        check_contains "output/orchardcore/api/api-catalog.md" "content\|module\|tenant\|admin" "Modular CMS endpoints"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -643,8 +643,8 @@ validate_openhab() {
     # Content validation - Check for home automation APIs
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/openhab/api-catalog.md" ]; then
-        check_contains "output/openhab/api-catalog.md" "thing\|item\|binding\|channel" "Home automation endpoints"
+    if [ -f "output/openhab/api/api-catalog.md" ]; then
+        check_contains "output/openhab/api/api-catalog.md" "thing\|item\|binding\|channel" "Home automation endpoints"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -654,8 +654,8 @@ validate_openhab() {
     # Dependency validation - Check for OSGi/Maven
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/openhab/dependency-graph.md" ]; then
-        check_contains "output/openhab/dependency-graph.md" "osgi\|eclipse\|jetty" "OSGi dependencies"
+    if [ -f "output/openhab/dependencies/dependency-graph.md" ]; then
+        check_contains "output/openhab/dependencies/dependency-graph.md" "osgi\|eclipse\|jetty" "OSGi dependencies"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -679,9 +679,9 @@ validate_gitlab() {
     # Content validation - Check for DevOps APIs
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/gitlab/api-catalog.md" ]; then
-        check_contains "output/gitlab/api-catalog.md" "project\|pipeline\|merge_request\|issue" "GitLab API endpoints"
-        check_contains "output/gitlab/api-catalog.md" "GraphQL\|REST" "API types"
+    if [ -f "output/gitlab/api/api-catalog.md" ]; then
+        check_contains "output/gitlab/api/api-catalog.md" "project\|pipeline\|merge_request\|issue" "GitLab API endpoints"
+        check_contains "output/gitlab/api/api-catalog.md" "GraphQL\|REST" "API types"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -691,8 +691,8 @@ validate_gitlab() {
     # Dependency validation - Check for Ruby gems
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/gitlab/dependency-graph.md" ]; then
-        check_contains "output/gitlab/dependency-graph.md" "rails\|grape\|graphql" "Key Ruby gems"
+    if [ -f "output/gitlab/dependencies/dependency-graph.md" ]; then
+        check_contains "output/gitlab/dependencies/dependency-graph.md" "rails\|grape\|graphql" "Key Ruby gems"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -715,8 +715,8 @@ validate_mattermost() {
     # Content validation - Check for collaboration APIs
     echo ""
     echo -e "${BLUE}Validating API Content${NC}"
-    if [ -f "output/mattermost/api-catalog.md" ]; then
-        check_contains "output/mattermost/api-catalog.md" "channel\|user\|team\|post\|websocket" "Collaboration endpoints"
+    if [ -f "output/mattermost/api/api-catalog.md" ]; then
+        check_contains "output/mattermost/api/api-catalog.md" "channel\|user\|team\|post\|websocket" "Collaboration endpoints"
     else
         echo -e "${RED}✗ FAIL: API catalog not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -726,8 +726,8 @@ validate_mattermost() {
     # Dependency validation - Check for Go modules
     echo ""
     echo -e "${BLUE}Validating Dependencies${NC}"
-    if [ -f "output/mattermost/dependency-graph.md" ]; then
-        check_contains "output/mattermost/dependency-graph.md" "github.com\|golang.org" "Go module dependencies"
+    if [ -f "output/mattermost/dependencies/dependency-graph.md" ]; then
+        check_contains "output/mattermost/dependencies/dependency-graph.md" "github.com\|golang.org" "Go module dependencies"
     else
         echo -e "${RED}✗ FAIL: Dependency graph not generated${NC}"
         ((TOTAL_CHECKS++))
@@ -808,8 +808,8 @@ validate_rabbitmq_tutorials() {
     fi
 
     # Content validation - Check for @RabbitListener patterns
-    if [ -f "output/rabbitmq-tutorials/message-flows.md" ]; then
-        check_contains "output/rabbitmq-tutorials/message-flows.md" "queue\|Queue" "RabbitMQ queue declarations"
+    if [ -f "output/rabbitmq-tutorials/messaging/message-flow.md" ]; then
+        check_contains "output/rabbitmq-tutorials/messaging/message-flow.md" "queue\|Queue" "RabbitMQ queue declarations"
     fi
 }
 

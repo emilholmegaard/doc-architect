@@ -32,65 +32,83 @@ public final class ScannerGroups {
         Map.entry("java", List.of(
             "maven-dependencies",
             "gradle-dependencies",
-            "spring-component",
+            "spring-components",
             "spring-rest-api",
             "jaxrs-api",
             "jpa-entities",
-            "mongodb-repository",
+            "mongodb",
             "java-http-client",
-            "java-grpc-service"
+            "grpc-service",
+            "kafka-messaging",
+            "kafka-streams",
+            "rabbitmq-messaging"
         )),
 
         // Python ecosystem
         Map.entry("python", List.of(
             "pip-poetry-dependencies",
-            "django-app",
+            "django-apps",
             "django-orm",
-            "fastapi-endpoints",
-            "flask-routes",
-            "sqlalchemy-models"
+            "fastapi-rest",
+            "flask-rest",
+            "sqlalchemy-entities",
+            "celery-tasks",
+            "faust-streaming"
         )),
 
         // .NET ecosystem
         Map.entry("dotnet", List.of(
             "nuget-dependencies",
             "dotnet-solution",
-            "aspnet-core-api",
+            "aspnetcore-rest",
             "entity-framework",
-            "dotnet-grpc-service"
+            "grpc-service-dotnet",
+            "dotnet-kafka-messaging",
+            "streamiz-kafka"
         )),
 
         // Go ecosystem
         Map.entry("go", List.of(
             "go-modules",
             "go-http-router",
-            "go-struct-orm",
-            "go-grpc-service"
+            "go-struct",
+            "grpc-service-go"
         )),
 
         // Ruby ecosystem
         Map.entry("ruby", List.of(
             "bundler-dependencies",
             "rails-api",
-            "rails-routes"
+            "rails-route",
+            "sidekiq-jobs"
+        )),
+
+        // PHP ecosystem
+        Map.entry("php", List.of(
+            "composer-dependencies",
+            "php-internal-dependencies",
+            "laravel-api",
+            "symfony-api",
+            "eloquent-models",
+            "doctrine-entities"
         )),
 
         // JavaScript/TypeScript ecosystem
         Map.entry("javascript", List.of(
             "npm-dependencies",
-            "express-routes"
+            "express-api"
         )),
 
         // Messaging (cross-language)
         Map.entry("messaging", List.of(
-            "kafka-consumer",
+            "kafka-messaging",
             "kafka-streams",
-            "rabbitmq-listener",
-            "dotnet-kafka",
-            "dotnet-kafka-streams",
+            "rabbitmq-messaging",
+            "dotnet-kafka-messaging",
+            "streamiz-kafka",
             "celery-tasks",
-            "faust-streams",
-            "sidekiq-workers"
+            "faust-streaming",
+            "sidekiq-jobs"
         )),
 
         // Schema definitions (cross-language)
@@ -98,7 +116,7 @@ public final class ScannerGroups {
             "graphql-schema",
             "avro-schema",
             "protobuf-schema",
-            "sql-migrations",
+            "sql-migration",
             "rest-event-flow"
         ))
     );

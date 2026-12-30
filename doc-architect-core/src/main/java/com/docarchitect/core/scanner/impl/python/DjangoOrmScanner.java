@@ -3,6 +3,7 @@ package com.docarchitect.core.scanner.impl.python;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -206,7 +207,7 @@ public class DjangoOrmScanner extends AbstractAstScanner<PythonAst.PythonClass> 
         List<Relationship> relationships = new ArrayList<>();
         ScanStatistics.Builder statsBuilder = new ScanStatistics.Builder();
 
-        List<Path> modelFiles = new ArrayList<>();
+        Set<Path> modelFiles = new LinkedHashSet<>();
         context.findFiles(PATTERN_MODELS_PY).forEach(modelFiles::add);
         context.findFiles(PATTERN_MODELS_SUFFIX).forEach(modelFiles::add);
 

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -236,7 +237,9 @@ public class MarkdownGenerator implements DiagramGenerator {
         return Set.of(
             DiagramType.API_CATALOG,
             DiagramType.DEPENDENCY_GRAPH,
-            DiagramType.C4_COMPONENT
+            DiagramType.C4_COMPONENT,
+            DiagramType.ER_DIAGRAM,
+            DiagramType.MESSAGE_FLOW
         );
     }
 
@@ -256,6 +259,8 @@ public class MarkdownGenerator implements DiagramGenerator {
             case API_CATALOG -> generateApiCatalog(model, config);
             case DEPENDENCY_GRAPH -> generateDependencyMatrix(model, config);
             case C4_COMPONENT -> generateComponentCatalog(model, config);
+            case ER_DIAGRAM -> generateDataCatalog(model);
+            case MESSAGE_FLOW -> generateMessageFlowCatalog(model);
             default -> throw new IllegalArgumentException("Unsupported diagram type: " + type);
         };
 
@@ -331,7 +336,7 @@ public class MarkdownGenerator implements DiagramGenerator {
 
         // Group endpoints by component
         Map<String, List<ApiEndpoint>> endpointsByComponent = model.apiEndpoints().stream()
-            .collect(Collectors.groupingBy(ApiEndpoint::componentId));
+            .collect(Collectors.groupingBy(ApiEndpoint::componentId, TreeMap::new, Collectors.toList()));
 
         for (Map.Entry<String, List<ApiEndpoint>> entry : endpointsByComponent.entrySet()) {
             String componentName = getComponentName(model, entry.getKey());
@@ -382,7 +387,7 @@ public class MarkdownGenerator implements DiagramGenerator {
 
         // Group by component
         Map<String, List<Dependency>> depsByComponent = model.dependencies().stream()
-            .collect(Collectors.groupingBy(Dependency::sourceComponentId));
+            .collect(Collectors.groupingBy(Dependency::sourceComponentId, TreeMap::new, Collectors.toList()));
 
         for (Map.Entry<String, List<Dependency>> entry : depsByComponent.entrySet()) {
             String componentName = getComponentName(model, entry.getKey());
@@ -433,7 +438,7 @@ public class MarkdownGenerator implements DiagramGenerator {
 
         // Group by type
         Map<ComponentType, List<Component>> componentsByType = model.components().stream()
-            .collect(Collectors.groupingBy(Component::type));
+            .collect(Collectors.groupingBy(Component::type, TreeMap::new, Collectors.toList()));
 
         for (Map.Entry<ComponentType, List<Component>> entry : componentsByType.entrySet()) {
             appendHeader(sb, 2, entry.getKey().toString() + "s");
@@ -528,12 +533,30 @@ public class MarkdownGenerator implements DiagramGenerator {
             return sb.toString();
         }
 
+        appendMessageFlowSection(sb, model, "Asynchronous Messages",
+            model.messageFlows().stream().filter(flow -> !RestFlows.isRest(flow)).toList());
+        appendMessageFlowSection(sb, model, "REST Events",
+            model.messageFlows().stream().filter(RestFlows::isRestEvent).toList());
+        appendMessageFlowSection(sb, model, "RESTful CRUD Resources",
+            model.messageFlows().stream().filter(RestFlows::isCrud).toList());
+
+        return sb.toString();
+    }
+
+    private void appendMessageFlowSection(
+        StringBuilder sb, ArchitectureModel model, String title, List<MessageFlow> flows
+    ) {
+        if (flows.isEmpty()) {
+            return;
+        }
+        appendHeader(sb, 2, title);
+
         // Group by topic
-        Map<String, List<MessageFlow>> flowsByTopic = model.messageFlows().stream()
-            .collect(Collectors.groupingBy(MessageFlow::topic));
+        Map<String, List<MessageFlow>> flowsByTopic = flows.stream()
+            .collect(Collectors.groupingBy(MessageFlow::topic, TreeMap::new, Collectors.toList()));
 
         for (Map.Entry<String, List<MessageFlow>> entry : flowsByTopic.entrySet()) {
-            appendHeader(sb, 2, entry.getKey());
+            appendHeader(sb, 3, entry.getKey());
 
             // Get broker info
             String broker = entry.getValue().stream()
@@ -549,7 +572,9 @@ public class MarkdownGenerator implements DiagramGenerator {
 
             for (MessageFlow flow : entry.getValue()) {
                 appendTableRow(sb,
-                    getComponentNameOrDash(model, flow.publisherComponentId()),
+                    RestFlows.isRestEvent(flow) && flow.publisherComponentId() == null
+                        ? RestFlows.externalCallerName(flow)
+                        : getComponentNameOrDash(model, flow.publisherComponentId()),
                     getComponentNameOrDash(model, flow.subscriberComponentId()),
                     escapeMarkdown(nullSafeValue(flow.messageType(), DASH_VALUE)),
                     escapeMarkdown(nullSafeValue(flow.schema(), DASH_VALUE))
@@ -558,8 +583,6 @@ public class MarkdownGenerator implements DiagramGenerator {
 
             sb.append(DOUBLE_NEWLINE);
         }
-
-        return sb.toString();
     }
 
     // Helper methods for reducing duplication
