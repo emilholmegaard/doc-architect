@@ -7,9 +7,11 @@ updates:
       interval: "weekly"
       day: "monday"
       time: "09:00"
+    groups:
+      maven:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 10
-    reviewers:
-      - "emilholmegaard"
     labels:
       - "dependencies"
       - "java"
@@ -24,15 +26,23 @@ updates:
       interval: "weekly"
       day: "monday"
       time: "09:00"
+    groups:
+      docker:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 5
-    reviewers:
-      - "emilholmegaard"
     labels:
       - "dependencies"
       - "docker"
     commit-message:
       prefix: "chore(docker)"
       include: "scope"
+    ignore:
+      # Stay on Java 25 (LTS)
+      - dependency-name: "maven"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
     
   # GitHub Actions
   - package-ecosystem: "github-actions"
@@ -41,6 +51,10 @@ updates:
       interval: "weekly"
       day: "monday"
       time: "09:00"
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
@@ -56,9 +70,11 @@ updates:
       interval: "weekly"
       day: "monday"
       time: "09:00"
+    groups:
+      python:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 5
-    reviewers:
-      - "emilholmegaard"
     labels:
       - "dependencies"
       - "python"
