@@ -1,5 +1,6 @@
 package com.docarchitect.core.diff;
 
+import com.docarchitect.core.model.ApiSchema;
 import com.docarchitect.core.diff.ModelChange.Kind;
 import com.docarchitect.core.diff.ModelChange.Severity;
 import com.docarchitect.core.model.ApiEndpoint;
@@ -188,5 +189,25 @@ class ModelDiffTest {
 
         assertThat(ModelDiff.compare(projects(), with)).filteredOn(change -> change.subject().equals("UserService"))
             .extracting(ModelChange::severity).containsExactly(Severity.MINOR);
+    }
+
+    private static ArchitectureModel apiTypes(ApiSchema... schemas) {
+        return new ArchitectureModel("Shop", "1", List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+            List.of(schemas), null, null);
+    }
+
+    @Test
+    void compare_withChangedApiType_ratesRemovedFieldsAndValuesAsBreaking() {
+        ArchitectureModel before = apiTypes(
+            new ApiSchema("Order", "a/Order.java", List.of(new Field("id", "Long", false, null), new Field("note", "String", true, null)), null),
+            new ApiSchema("Status", "a/Status.java", null, List.of("OPEN", "CLOSED")));
+        ArchitectureModel after = apiTypes(
+            new ApiSchema("Order", "b/Order.java", List.of(new Field("id", "Long", false, null), new Field("tag", "String", true, null)), null),
+            new ApiSchema("Status", "a/Status.java", null, List.of("OPEN", "DONE")));
+
+        assertThat(ModelDiff.compare(before, after).toString())
+            .contains("Order", "note", "tag", "removed value CLOSED", "added value DONE").doesNotContain("b/Order.java");
+        assertThat(ModelDiff.compare(before, before)).isEmpty();
+        assertThat(ModelDiff.compare(before, after)).allMatch(change -> change.severity() == Severity.BREAKING);
     }
 }

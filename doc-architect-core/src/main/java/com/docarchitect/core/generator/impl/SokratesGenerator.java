@@ -1,5 +1,10 @@
 package com.docarchitect.core.generator.impl;
 
+import java.util.stream.Collectors;
+import java.util.Map;
+import java.util.LinkedHashMap;
+import com.docarchitect.core.model.MessageFlow;
+import com.docarchitect.core.model.ApiType;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -244,6 +249,7 @@ public class SokratesGenerator implements DiagramGenerator {
         appendLogicalComponentsSection(sb, model);
         appendCrossCuttingConcernsSection(sb);
         appendAnalysisSection(sb);
+        appendCommunicationSection(sb, model);
         appendGoalsSection(sb);
 
         sb.append("}\n");
@@ -464,6 +470,36 @@ public class SokratesGenerator implements DiagramGenerator {
         sb.append("    \"").append(KEY_SKIP_DEPENDENCIES).append("\": false,\n");
         sb.append("    \"").append(KEY_CACHE_SOURCE_FILES).append("\": true\n");
         sb.append("  },\n");
+    }
+
+    /**
+     * Appends counts of how the components communicate. They are left out for a project without endpoints and flows.
+     *
+     * @param sb the string builder
+     * @param model the architecture model
+     */
+    private void appendCommunicationSection(StringBuilder sb, ArchitectureModel model) {
+        List<MessageFlow> flows = model.messageFlows();
+        long restEndpoints = model.apiEndpoints().stream().filter(endpoint -> endpoint.type() == ApiType.REST).count();
+        if (flows.isEmpty() && restEndpoints == 0) {
+            return;
+        }
+        List<MessageFlow> events = flows.stream().filter(RestFlows::isRestEvent).toList();
+        long eventEndpoints = events.stream().flatMap(flow -> RestFlows.endpoints(model, flow).stream()).distinct().count();
+
+        Map<String, Object> metrics = new LinkedHashMap<>();
+        metrics.put("asynchronousMessageFlows", flows.stream().filter(flow -> !RestFlows.isRest(flow)).count());
+        metrics.put("restEventFlows", events.size());
+        metrics.put("restCrudResources", flows.stream().filter(RestFlows::isCrud).count());
+        metrics.put("externalCallers", events.stream().filter(flow -> flow.publisherComponentId() == null)
+            .map(RestFlows::externalCallerName).distinct().count());
+        metrics.put("restEndpoints", restEndpoints);
+        metrics.put("eventEndpoints", eventEndpoints);
+        metrics.put("eventEndpointPercentage", restEndpoints == 0 ? 0 : Math.round(100.0 * eventEndpoints / restEndpoints));
+        sb.append("  \"communication\": {\n");
+        sb.append(metrics.entrySet().stream().map(metric -> "    \"" + metric.getKey() + "\": " + metric.getValue())
+            .collect(Collectors.joining(",\n")));
+        sb.append("\n  },\n");
     }
 
     /**

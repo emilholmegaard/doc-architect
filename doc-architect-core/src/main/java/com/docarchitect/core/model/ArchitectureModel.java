@@ -22,6 +22,7 @@ import java.util.Objects;
  * @param apiEndpoints API endpoints exposed by components
  * @param messageFlows message flows between components
  * @param dataEntities data entities (tables, collections, etc.)
+ * @param apiSchemas types that API endpoints receive and return
  * @param qualityReport overall scan quality metrics
  * @param scannerStatistics per-scanner execution statistics
  */
@@ -35,6 +36,7 @@ public record ArchitectureModel(
     List<ApiEndpoint> apiEndpoints,
     List<MessageFlow> messageFlows,
     List<DataEntity> dataEntities,
+    List<ApiSchema> apiSchemas,
     ScanQualityReport qualityReport,
     Map<String, ScanStatistics> scannerStatistics
 ) {
@@ -64,9 +66,37 @@ public record ArchitectureModel(
         if (messageFlows == null) {
             messageFlows = List.of();
         }
+        if (apiSchemas == null) {
+            apiSchemas = List.of();
+        }
         if (dataEntities == null) {
             dataEntities = List.of();
         }
         // qualityReport and scannerStatistics can be null for backward compatibility
+    }
+
+    /**
+     * Creates a model without API schemas.
+     *
+     * @param projectName name of the project
+     * @param projectVersion version of the project
+     * @param repositories scanned repositories
+     * @param components discovered components
+     * @param dependencies external dependencies
+     * @param relationships relationships between components
+     * @param apiEndpoints API endpoints
+     * @param messageFlows message flows
+     * @param dataEntities data entities
+     * @param qualityReport scan quality, can be null
+     * @param scannerStatistics statistics for each scanner, can be null
+     */
+    public ArchitectureModel(
+        String projectName, String projectVersion, List<String> repositories, List<Component> components,
+        List<Dependency> dependencies, List<Relationship> relationships, List<ApiEndpoint> apiEndpoints,
+        List<MessageFlow> messageFlows, List<DataEntity> dataEntities, ScanQualityReport qualityReport,
+        Map<String, ScanStatistics> scannerStatistics
+    ) {
+        this(projectName, projectVersion, repositories, components, dependencies, relationships, apiEndpoints,
+            messageFlows, dataEntities, List.of(), qualityReport, scannerStatistics);
     }
 }

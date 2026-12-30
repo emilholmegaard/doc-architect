@@ -246,12 +246,12 @@ public class MermaidGenerator implements DiagramGenerator {
      * @param sb the string builder
      * @param model the architecture model
      */
-    private void appendC4ExternalCallers(StringBuilder sb, ArchitectureModel model) {
+    private void appendC4ExternalCallers(StringBuilder sb, ArchitectureModel model, FlowSettings settings) {
         Set<String> ids = model.components().stream().map(Component::id).collect(Collectors.toSet());
         Set<String> addedNodes = new HashSet<>();
-        for (MessageFlow flow : model.messageFlows()) {
+        for (MessageFlow flow : settings.select(model.messageFlows())) {
             if (RestFlows.isRestEvent(flow) && ids.contains(flow.subscriberComponentId())) {
-                String caller = RestFlows.externalCallerName(flow);
+                String caller = settings.callerName(flow);
                 String callerId = EXTERNAL_ID_PREFIX + sanitizeId(caller);
                 if (addedNodes.add(callerId)) {
                     sb.append("  System_Ext(").append(callerId).append(", \"").append(escape(caller)).append("\")\n");
@@ -348,7 +348,7 @@ public class MermaidGenerator implements DiagramGenerator {
         } else {
             appendC4ContainerComponents(sb, model.components());
             appendC4Relationships(sb, relationshipsBetween(model.components(), model.relationships()));
-            appendC4ExternalCallers(sb, model);
+            appendC4ExternalCallers(sb, model, FlowSettings.from(config));
         }
 
         appendDiagramFooter(sb);
@@ -744,23 +744,24 @@ public class MermaidGenerator implements DiagramGenerator {
         sb.append(CODE_BLOCK_START);
         sb.append(GRAPH_TB).append(MARKDOWN_NEWLINE);
 
-        if (model.messageFlows().isEmpty()) {
+        FlowSettings settings = FlowSettings.from(config);
+        List<MessageFlow> flows = settings.select(model.messageFlows());
+        if (flows.isEmpty()) {
             sb.append(NO_MESSAGE_FLOWS_NODE);
         } else {
             Set<String> addedNodes = new HashSet<>();
-            appendMessageFlowNodes(sb, model, addedNodes);
+            appendMessageFlowNodes(sb, model, flows, settings, addedNodes);
             sb.append(MARKDOWN_NEWLINE);
-            appendMessageFlowEdges(sb, model.messageFlows());
+            appendMessageFlowEdges(sb, model, flows, settings);
         }
 
-        boolean hasRestFlows = model.messageFlows().stream().anyMatch(RestFlows::isRest);
+        boolean hasRestFlows = flows.stream().anyMatch(RestFlows::isRest);
         if (hasRestFlows) {
             sb.append("\n  classDef external fill:#cccccc,stroke:#666666,color:#000000\n");
         }
         sb.append(CODE_BLOCK_END);
         if (hasRestFlows) {
-            sb.append("\nSolid lines are asynchronous messages. Dashed lines are HTTP calls. ")
-                .append("Grey nodes are external systems.\n");
+            sb.append("\n").append(settings.legend()).append("\n");
         }
         return sb.toString();
     }
@@ -772,12 +773,14 @@ public class MermaidGenerator implements DiagramGenerator {
      * @param model the architecture model
      * @param addedNodes set to track which nodes have been added
      */
-    private void appendMessageFlowNodes(StringBuilder sb, ArchitectureModel model, Set<String> addedNodes) {
-        for (MessageFlow flow : model.messageFlows()) {
+    private void appendMessageFlowNodes(
+        StringBuilder sb, ArchitectureModel model, List<MessageFlow> flows, FlowSettings settings, Set<String> addedNodes
+    ) {
+        for (MessageFlow flow : flows) {
             appendPublisherNode(sb, model, flow, addedNodes);
             appendSubscriberNode(sb, model, flow, addedNodes);
             if (RestFlows.isRestEvent(flow)) {
-                appendExternalCallerNode(sb, flow, addedNodes);
+                appendExternalCallerNode(sb, flow, settings, addedNodes);
             } else if (!RestFlows.isCrud(flow)) {
                 appendTopicNode(sb, flow, addedNodes);
             }
@@ -791,8 +794,10 @@ public class MermaidGenerator implements DiagramGenerator {
      * @param flow the message flow
      * @param addedNodes set to track added nodes
      */
-    private void appendExternalCallerNode(StringBuilder sb, MessageFlow flow, Set<String> addedNodes) {
-        String caller = RestFlows.externalCallerName(flow);
+    private void appendExternalCallerNode(
+        StringBuilder sb, MessageFlow flow, FlowSettings settings, Set<String> addedNodes
+    ) {
+        String caller = settings.callerName(flow);
         String callerId = EXTERNAL_ID_PREFIX + sanitizeId(caller);
         if (flow.publisherComponentId() == null && addedNodes.add(callerId)) {
             sb.append("  ").append(callerId).append("([\"").append(escape(caller)).append("\"]):::external\n");
@@ -858,14 +863,16 @@ public class MermaidGenerator implements DiagramGenerator {
      * @param sb the string builder
      * @param flows list of message flows to render
      */
-    private void appendMessageFlowEdges(StringBuilder sb, List<MessageFlow> flows) {
+    private void appendMessageFlowEdges(
+        StringBuilder sb, ArchitectureModel model, List<MessageFlow> flows, FlowSettings settings
+    ) {
         for (MessageFlow flow : flows) {
             if (RestFlows.isRest(flow)) {
                 String source = flow.publisherComponentId() != null
                     ? sanitizeId(flow.publisherComponentId())
-                    : EXTERNAL_ID_PREFIX + sanitizeId(RestFlows.externalCallerName(flow));
-                String label = (RestFlows.isCrud(flow) ? "CRUD: " : "REST event: ") + flow.topic();
-                sb.append("  ").append(source).append(" -.->|\"").append(escape(label)).append("\"| ")
+                    : EXTERNAL_ID_PREFIX + sanitizeId(settings.callerName(flow));
+                String arrow = (RestFlows.isCrud(flow) ? settings.crudStyle() : settings.eventStyle()).arrow();
+                sb.append("  ").append(source).append(" ").append(arrow).append("|\"").append(escape(settings.label(model, flow))).append("\"| ")
                     .append(sanitizeId(flow.subscriberComponentId())).append("\n");
                 continue;
             }

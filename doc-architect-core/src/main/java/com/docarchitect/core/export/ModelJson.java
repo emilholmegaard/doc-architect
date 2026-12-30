@@ -57,6 +57,7 @@ public final class ModelJson {
             sort(model.apiEndpoints(), ApiEndpoint::toString),
             sort(model.messageFlows(), MessageFlow::toString),
             sort(model.dataEntities(), entity -> entity.componentId() + ":" + entity.name()),
+            sort(model.apiSchemas(), schema -> schema.sourceFile() + "#" + schema.name()),
             null,
             null
         );

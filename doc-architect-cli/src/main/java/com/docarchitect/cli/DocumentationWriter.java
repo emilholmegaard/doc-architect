@@ -18,6 +18,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
+import java.util.Locale;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.Set;
@@ -36,14 +39,17 @@ final class DocumentationWriter {
 
     private final ProjectConfig.OutputConfig config;
     private final OutputLayout layout;
+    private final ProjectConfig.GeneratorConfigSettings generatorSettings;
 
     /**
      * Creates a writer.
      *
-     * @param config output configuration; null means defaults
+     * @param project project configuration; settings that are missing get their default
      */
-    DocumentationWriter(ProjectConfig.OutputConfig config) {
-        this.config = config != null ? config : new ProjectConfig.OutputConfig(null, null);
+    DocumentationWriter(ProjectConfig project) {
+        this.config = project.output() != null ? project.output() : new ProjectConfig.OutputConfig(null, null);
+        this.generatorSettings = project.generators() != null
+            ? project.generators() : new ProjectConfig.GeneratorConfigSettings(null, null);
         this.layout = OutputLayout.fromName(this.config.layout());
     }
 
@@ -85,14 +91,17 @@ final class DocumentationWriter {
     GeneratedOutput createFiles(ArchitectureModel model, Set<String> generatorIds) {
         List<GeneratedFile> files = createDiagrams(model, generatorIds, Set.of(DiagramType.values()));
 
-        if (isEnabled(config.openapi(), false)) {
-            String path = pathOrDefault(config.openapi(), layout == OutputLayout.FLAT ? "openapi.yaml" : "api/openapi.yaml");
+        ProjectConfig.OpenApiConfig openApi = config.openapi();
+        if (openApi != null && Boolean.TRUE.equals(openApi.enabled())) {
+            String path = Objects.requireNonNullElse(openApi.path(), layout == OutputLayout.FLAT ? "openapi.yaml" : "api/openapi.yaml");
             boolean asJson = path.endsWith(".json");
-            files.add(new GeneratedFile(path, OpenApiExporter.export(model, asJson),
+            files.add(new GeneratedFile(path, OpenApiExporter.export(model,
+                new OpenApiExporter.Info(openApi.title(), openApi.version(), openApi.description()), asJson),
                 asJson ? "application/json" : "application/yaml"));
         }
-        if (isEnabled(config.json(), true)) {
-            files.add(new GeneratedFile(pathOrDefault(config.json(), DEFAULT_MODEL_FILE),
+        ProjectConfig.ExportConfig json = config.json();
+        if (json == null || !Boolean.FALSE.equals(json.enabled())) {
+            files.add(new GeneratedFile(json == null || json.path() == null ? DEFAULT_MODEL_FILE : json.path(),
                 ModelJson.write(model), "application/json"));
         }
         if (!Boolean.FALSE.equals(config.generateIndex())) {
@@ -122,15 +131,36 @@ final class DocumentationWriter {
             if (!generatorIds.contains(generator.getId())) {
                 continue;
             }
+            GeneratorConfig settings = generatorConfig(generator, types);
             for (DiagramType type : new TreeSet<>(generator.getSupportedDiagramTypes())) {
                 if (types.contains(type)) {
-                    GeneratedDiagram diagram = generator.generate(model, type, GeneratorConfig.defaults());
+                    GeneratedDiagram diagram = generator.generate(model, type, settings);
                     files.add(new GeneratedFile(layout.resolve(generator.getId(), type, diagram), diagram.content(),
                         "json".equals(diagram.fileExtension()) ? "application/json" : "text/markdown"));
                 }
             }
         }
         return files;
+    }
+
+    /** Returns the settings of a generator. It can link to its API catalog if that is created too. */
+    private GeneratorConfig generatorConfig(DiagramGenerator generator, Set<DiagramType> types) {
+        GeneratorConfig defaults = GeneratorConfig.defaults();
+        Map<String, Object> settings = new HashMap<>(generatorSettings.settingsOf(generator.getId()));
+        if (generator.getSupportedDiagramTypes().containsAll(Set.of(DiagramType.API_CATALOG, DiagramType.MESSAGE_FLOW))
+            && types.contains(DiagramType.API_CATALOG)) {
+            Path catalog = Path.of(path(generator, DiagramType.API_CATALOG));
+            Path flows = Path.of(path(generator, DiagramType.MESSAGE_FLOW));
+            Path directory = flows.getParent();
+            settings.put("apiCatalogPath",
+                (directory == null ? catalog : directory.relativize(catalog)).toString().replace('\\', '/'));
+        }
+        return new GeneratorConfig(defaults.theme(), defaults.includeExternal(), defaults.maxDepth(), settings);
+    }
+
+    private String path(DiagramGenerator generator, DiagramType type) {
+        String name = type.name().toLowerCase(Locale.ROOT).replace('_', '-');
+        return layout.resolve(generator.getId(), type, new GeneratedDiagram(name, "", generator.getFileExtension()));
     }
 
     /**
@@ -146,13 +176,5 @@ final class DocumentationWriter {
             .findFirst()
             .orElseThrow(() -> new IllegalStateException("File system renderer not found"))
             .render(output, new RenderContext(directory.toString(), Map.of()));
-    }
-
-    private static boolean isEnabled(ProjectConfig.ExportConfig export, boolean defaultValue) {
-        return export == null || export.enabled() == null ? defaultValue : export.enabled();
-    }
-
-    private static String pathOrDefault(ProjectConfig.ExportConfig export, String defaultPath) {
-        return export == null || export.path() == null ? defaultPath : export.path();
     }
 }

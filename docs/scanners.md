@@ -64,6 +64,7 @@ Group: `java`
 | `maven-dependencies` | Maven Dependency Scanner | 10 |
 | `gradle-dependencies` | Gradle Dependency Scanner | 10 |
 | `java-package-dependencies` | Java Package Dependency Scanner | 80 |
+| `java-api-schemas` | Java API Schema Scanner | 85 |
 | `spring-components` | Spring Component Scanner | 15 |
 | `spring-rest-api` | Spring REST API Scanner | 50 |
 | `jaxrs-api` | JAX-RS API Scanner | 50 |
@@ -83,6 +84,7 @@ Group: `python`
 |----|---------|----------|
 | `pip-poetry-dependencies` | Pip/Poetry Dependency Scanner | 10 |
 | `python-package-dependencies` | Python Package Dependency Scanner | 80 |
+| `python-api-schemas` | Python API Schema Scanner | 85 |
 | `django-apps` | Django App Scanner | 15 |
 | `django-orm` | Django ORM Scanner | 61 |
 | `fastapi-rest` | FastAPI REST Scanner | 50 |
@@ -99,6 +101,7 @@ Group: `dotnet`
 |----|---------|----------|
 | `nuget-dependencies` | NuGet Dependency Scanner | 15 |
 | `dotnet-namespace-dependencies` | .NET Namespace Dependency Scanner | 80 |
+| `dotnet-api-schemas` | .NET API Schema Scanner | 85 |
 | `dotnet-solution` | .NET Solution Scanner | 12 |
 | `aspnetcore-rest` | ASP.NET Core API Scanner | 50 |
 | `entity-framework` | Entity Framework Scanner | 60 |
