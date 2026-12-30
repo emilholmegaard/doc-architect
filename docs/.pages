@@ -1,4 +1,3 @@
-title: Documentation
 nav:
   - Home: index.md
   - Getting Started:
@@ -17,6 +16,9 @@ nav:
   - Development:
     - CI/CD Setup: ci-cd-setup.md
     - Claude Development Guide: claude-development-guide.md
+    - Fallback Parsing: fallback-implementation-guide.md
+    - Message Flow Testing: testing/message-flow-testing-improvements.md
+    - Messaging Framework Tests: testing/advanced-messaging-frameworks.md
   - Code Quality:
     - code-quality.md
   - adrs

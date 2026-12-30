@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-016-import-based-scanner-pre-filtering
-title: ADR-016: Import-Based Pre-Filtering for Framework-Specific Scanners
+title: "ADR-016: Import-Based Pre-Filtering for Framework-Specific Scanners"
 description: Establishes import/pattern-based file filtering to improve scanner performance and eliminate unnecessary warning logs
 tags:
   - adr

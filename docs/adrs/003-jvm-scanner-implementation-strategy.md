@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-003-jvm-scanner-implementation-strategy
-title: ADR-003: JVM Scanner Implementation Strategy
+title: "ADR-003: JVM Scanner Implementation Strategy"
 description: Define parsing strategies for JVM ecosystem scanners using JavaParser, Jackson XML, and regex
 tags:
   - adr
@@ -10,6 +9,7 @@ tags:
   - parsing
   - scanners
 ---
+
 # ADR-003: JVM Scanner Implementation Strategy
 
 | Property | Value |
@@ -34,6 +34,7 @@ DocArchitect needs to extract architectural information from Java/JVM codebases,
 The challenge is that we're running in Java and have access to powerful Java parsing libraries, but we need to handle multiple file formats (XML, Groovy DSL, Kotlin DSL, Java source code) across different ecosystems.
 
 **Key Requirements:**
+
 1. Parse Maven `pom.xml` files (XML format)
 2. Parse Gradle build files (`build.gradle`, `build.gradle.kts`)
 3. Extract Spring REST endpoints from Java source
@@ -52,6 +53,7 @@ We will implement **5 specialized scanners** using different parsing strategies 
 **Strategy:** Use Jackson XmlMapper for structured XML parsing
 
 **Rationale:**
+
 - Maven POMs are well-structured XML documents
 - Jackson provides type-safe object mapping
 - Built-in support for XML namespaces
@@ -65,6 +67,7 @@ String resolvedVersion = resolveProperties(dep.version, properties);
 ```
 
 **Handles:**
+
 - Direct dependencies in `<dependencies>`
 - Dependency management in `<dependencyManagement>`
 - Property placeholders: `${project.version}`, `${spring.version}`
@@ -76,6 +79,7 @@ String resolvedVersion = resolveProperties(dep.version, properties);
 **Strategy:** Use regex patterns for both Groovy and Kotlin DSL
 
 **Rationale:**
+
 - Gradle files are executable code, not structured data
 - AST parsing would require embedding Groovy/Kotlin compilers
 - Regex is lightweight and sufficient for dependency extraction
@@ -94,6 +98,7 @@ Pattern.compile("group:\\s*[\"'](.+?)[\"'],\\s*name:\\s*[\"'](.+?)[\"'],\\s*vers
 ```
 
 **Configuration mapping:**
+
 - `implementation` → compile
 - `api` → compile
 - `compileOnly` → provided
@@ -105,6 +110,7 @@ Pattern.compile("group:\\s*[\"'](.+?)[\"'],\\s*name:\\s*[\"'](.+?)[\"'],\\s*vers
 **Strategy:** Use JavaParser for Abstract Syntax Tree (AST) analysis
 
 **Rationale:**
+
 - Spring annotations are only reliably extractable via AST
 - JavaParser provides type-safe access to class/method structures
 - Can extract method parameters and return types
@@ -124,6 +130,7 @@ cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
 ```
 
 **Extracts:**
+
 - `@RestController` / `@Controller` classes
 - `@RequestMapping` (class and method level)
 - HTTP method annotations: `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, `@PatchMapping`
@@ -136,6 +143,7 @@ cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
 **Strategy:** Use JavaParser AST with annotation-based detection
 
 **Rationale:**
+
 - JPA annotations define entity metadata
 - Field types and relationships require AST analysis
 - Need to detect `@Entity`, `@Table`, `@Column`, `@Id` annotations
@@ -153,6 +161,7 @@ cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
 ```
 
 **Extracts:**
+
 - Entity classes (`@Entity`)
 - Table names (`@Table(name="...")` or snake_case from class name)
 - Fields with types and nullable constraints
@@ -164,6 +173,7 @@ cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
 **Strategy:** Use JavaParser for annotation and method call detection
 
 **Rationale:**
+
 - Kafka consumers use `@KafkaListener` annotations
 - Kafka producers use `KafkaTemplate.send()` method calls
 - Need AST traversal to find both patterns
@@ -188,6 +198,7 @@ method.findAll(MethodCallExpr.class).forEach(call -> {
 ```
 
 **Extracts:**
+
 - Consumers: `@KafkaListener(topics = "...")`
 - Producers: `@SendTo("topic")`
 - Producers: `kafkaTemplate.send("topic", message)`
@@ -204,11 +215,13 @@ Selects fit-for-purpose parsers (AST, XML, regex) to balance accuracy, safety, a
 ### Using Gradle Tooling API for Gradle Parsing
 
 **Pros:**
+
 - Official Gradle API
 - Type-safe dependency resolution
 - Handles complex build scripts
 
 **Cons:**
+
 - Requires Gradle installation or embedding Gradle daemon
 - Heavy dependency (~50MB)
 - Slow initialization (daemon startup)
@@ -219,10 +232,12 @@ Selects fit-for-purpose parsers (AST, XML, regex) to balance accuracy, safety, a
 ### Using Groovy/Kotlin Compilers for Gradle
 
 **Pros:**
+
 - Accurate AST parsing
 - Can evaluate dynamic build logic
 
 **Cons:**
+
 - Requires embedding full compilers (Groovy ~10MB, Kotlin ~20MB)
 - Security risk (executes arbitrary code)
 - Complex dependency trees
@@ -233,11 +248,13 @@ Selects fit-for-purpose parsers (AST, XML, regex) to balance accuracy, safety, a
 ### Using Maven Embedder for Maven Parsing
 
 **Pros:**
+
 - Official Maven API
 - Handles parent POM resolution
 - Full property interpolation
 
 **Cons:**
+
 - Heavy dependency (~15MB for Maven core)
 - Requires Maven settings.xml
 - Slow initialization
@@ -248,10 +265,12 @@ Selects fit-for-purpose parsers (AST, XML, regex) to balance accuracy, safety, a
 ### Using Reflection for Annotation Detection
 
 **Pros:**
+
 - Native Java mechanism
 - Type-safe
 
 **Cons:**
+
 - Requires compiling source code first
 - Needs classpath setup
 - Cannot run on source-only projects
@@ -334,6 +353,7 @@ private String resolveProperties(String value, Map<String, String> properties) {
 ```
 
 **Supported properties:**
+
 - `${project.version}` → from `<version>` element
 - `${project.groupId}` → from `<groupId>` element
 - `${spring.version}` → from `<properties><spring.version>`

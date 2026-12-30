@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-004-python-scanner-text-based-parsing
-title: ADR-004: Python Scanner Text-Based Parsing Strategy
+title: "ADR-004: Python Scanner Text-Based Parsing Strategy"
 description: Define text-based parsing (regex + TOML) for Python scanners without executing Python code
 tags:
   - adr
@@ -9,6 +8,7 @@ tags:
   - parsing
   - python
 ---
+
 # ADR-004: Python Scanner Text-Based Parsing Strategy
 
 | Property | Value |
@@ -34,6 +34,7 @@ DocArchitect needs to extract architectural information from Python codebases, i
 **Critical Constraint:** We're running in Java, not Python. We cannot use Python's AST module or execute Python code.
 
 **Key Requirements:**
+
 1. Parse Python dependencies from multiple file formats (requirements.txt, TOML, setup.py)
 2. Extract FastAPI endpoints (`@app.get`, `@router.post`)
 3. Extract Flask endpoints (both legacy `@route` and modern `@get` styles)
@@ -53,6 +54,7 @@ We will implement **5 specialized scanners** using **text-based parsing** with d
 #### requirements.txt - Regex Line Parser
 
 **Rationale:**
+
 - Simple line-based format
 - Regex handles version operators (==, >=, ~=, !=)
 - Can skip comments and editable installs
@@ -66,6 +68,7 @@ Pattern REQUIREMENTS = Pattern.compile("^([a-zA-Z0-9_-]+)\\s*([=<>~!]+)\\s*(.+)$
 #### pyproject.toml - TOML Parser (Jackson TOML)
 
 **Rationale:**
+
 - PEP 621 standard format
 - Poetry also uses TOML
 - Jackson provides type-safe parsing
@@ -78,6 +81,7 @@ JsonNode deps = root.get("project").get("dependencies");
 ```
 
 **Handles:**
+
 - `[project.dependencies]` - PEP 621 format
 - `[project.optional-dependencies]` - Optional deps
 - `[tool.poetry.dependencies]` - Poetry format
@@ -86,6 +90,7 @@ JsonNode deps = root.get("project").get("dependencies");
 #### setup.py - Regex Extractor
 
 **Rationale:**
+
 - setup.py is executable Python code
 - Cannot execute it safely
 - Regex sufficient for common patterns
@@ -101,6 +106,7 @@ Pattern DEP = Pattern.compile("['\"]([a-zA-Z0-9_-]+)\\s*([=<>~!]+)\\s*(.+?)['\"]
 #### Pipfile - TOML Parser
 
 **Rationale:**
+
 - Pipfile uses TOML format
 - Similar to pyproject.toml parsing
 
@@ -109,6 +115,7 @@ Pattern DEP = Pattern.compile("['\"]([a-zA-Z0-9_-]+)\\s*([=<>~!]+)\\s*(.+?)['\"]
 **Strategy:** Use regex to extract route decorators and function signatures
 
 **Rationale:**
+
 - FastAPI decorators follow predictable patterns
 - Regex is lighter than Python AST
 - Sufficient for architectural documentation
@@ -131,6 +138,7 @@ Pattern QUERY_PARAM = Pattern.compile("(\\w+):\\s*.*?Query\\(");
 ```
 
 **Extraction Process:**
+
 1. Find decorator line
 2. Extract HTTP method and path
 3. Find next function definition (within 5 lines)
@@ -261,11 +269,13 @@ Balances accuracy and safety by avoiding code execution while covering common Py
 ### Using Python AST via Jython
 
 **Pros:**
+
 - Native Python AST parsing
 - Accurate syntax tree
 - Can handle complex Python constructs
 
 **Cons:**
+
 - Jython only supports Python 2.7
 - Dead project (last release 2015)
 - 40MB dependency
@@ -276,11 +286,13 @@ Balances accuracy and safety by avoiding code execution while covering common Py
 ### Calling Python via Process Execution
 
 **Pros:**
+
 - Can use native Python `ast` module
 - Accurate parsing
 - Access to Python ecosystem
 
 **Cons:**
+
 - Requires Python installation
 - Slow (process spawning)
 - Security risk (arbitrary code execution)
@@ -292,11 +304,13 @@ Balances accuracy and safety by avoiding code execution while covering common Py
 ### Using GraalVM Python
 
 **Pros:**
+
 - Python on JVM
 - Can use Python AST
 - No external process
 
 **Cons:**
+
 - 200MB+ dependency
 - Experimental Python support
 - Slow startup (~5s)
@@ -307,10 +321,12 @@ Balances accuracy and safety by avoiding code execution while covering common Py
 ### Using ANTLR Python Grammar
 
 **Pros:**
+
 - Full Python grammar support
 - Pure Java implementation
 
 **Cons:**
+
 - 10MB ANTLR dependency
 - Complex grammar (Python is notoriously hard to parse)
 - Slower than regex
@@ -334,20 +350,23 @@ Balances accuracy and safety by avoiding code execution while covering common Py
 ### Negative
 
 ⚠️ **Limited accuracy** - Cannot handle:
-  - Dynamic decorators (e.g., `@get_decorator()`)
-  - String concatenation in paths (`"/api" + "/users"`)
-  - Conditional field definitions (if/else in models)
-  - Complex type hints (`Union[str, int]`)
+
+- Dynamic decorators (e.g., `@get_decorator()`)
+- String concatenation in paths (`"/api" + "/users"`)
+- Conditional field definitions (if/else in models)
+- Complex type hints (`Union[str, int]`)
 
 ⚠️ **False positives** - May extract:
-  - Commented-out decorators
-  - Decorators in multiline strings
-  - Mitigate with: Skip lines starting with `#`, basic context awareness
+
+- Commented-out decorators
+- Decorators in multiline strings
+- Mitigate with: Skip lines starting with `#`, basic context awareness
 
 ⚠️ **Fragile** - Breaking changes if:
-  - FastAPI/Flask change decorator syntax
-  - SQLAlchemy changes Column() API
-  - Mitigate with: Version testing, clear regex documentation
+
+- FastAPI/Flask change decorator syntax
+- SQLAlchemy changes Column() API
+- Mitigate with: Version testing, clear regex documentation
 
 ### Neutral
 
@@ -389,6 +408,7 @@ private String extractClassBody(List<String> lines, int classStartLine, String c
 ```
 
 **Handles:**
+
 - Nested classes (ignored by indentation check)
 - Blank lines within class
 - Stops at next class definition

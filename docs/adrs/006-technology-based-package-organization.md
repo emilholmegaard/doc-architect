@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-006-technology-based-package-organization
-title: ADR-006: Technology-Based Package Organization
+title: "ADR-006: Technology-Based Package Organization"
 description: Reorganize scanner implementations by technology-based subpackages
 tags:
   - adr
@@ -9,6 +8,7 @@ tags:
   - packaging
   - organization
 ---
+
 # ADR-006: Technology-Based Package Organization
 
 | Property | Value |
@@ -46,6 +46,7 @@ With 19 scanner implementations spanning 5 technology ecosystems (Java, Python, 
 ### Business Context
 
 The project supports multiple technology ecosystems:
+
 - **Java/JVM** (5 scanners): Maven, Gradle, Spring, JPA, Kafka
 - **Python** (5 scanners): Pip/Poetry, FastAPI, Flask, SQLAlchemy, Django
 - **.NET** (3 scanners): NuGet, ASP.NET Core, Entity Framework
@@ -54,6 +55,7 @@ The project supports multiple technology ecosystems:
 - **Schema/API Definitions** (3 scanners): GraphQL, Avro, SQL Migrations
 
 Each ecosystem has different conventions, file formats, and scanning strategies. Organizing by technology makes it easier to:
+
 - Find related scanners quickly
 - Understand ecosystem-specific patterns
 - Add new scanners to the appropriate group
@@ -230,6 +232,7 @@ import com.docarchitect.core.scanner.impl.schema.*;
 ### Negative
 
 ⚠️ **Longer Fully-Qualified Names**:
+
 - Before: `com.docarchitect.core.scanner.impl.MavenDependencyScanner`
 - After: `com.docarchitect.core.scanner.impl.java.MavenDependencyScanner`
 
@@ -259,10 +262,12 @@ impl/
 ```
 
 **Pros:**
+
 - Groups by functionality rather than technology
 - Highlights cross-technology patterns (e.g., all dependency scanners)
 
 **Cons:**
+
 - Harder to find "all Python scanners" or "all .NET scanners"
 - Violates Single Responsibility (mixing technologies)
 - Unclear where multi-purpose scanners belong
@@ -282,10 +287,12 @@ impl/
 ```
 
 **Pros:**
+
 - Keeps flat structure
 - Visually groups by prefix in alphabetical file lists
 
 **Cons:**
+
 - Still a flat structure, doesn't scale
 - Naming convention conflicts with Java conventions
 - IDE package explorers don't benefit
@@ -296,10 +303,12 @@ impl/
 ### Alternative 3: Keep Flat Structure
 
 **Pros:**
+
 - No migration effort
 - Shorter fully-qualified names
 
 **Cons:**
+
 - Doesn't solve discoverability or scalability problems
 - Becomes worse as more scanners are added
 - Harder to maintain as project grows
@@ -313,6 +322,7 @@ impl/
 ### Files Modified (19 scanners + 6 tests + 1 SPI file = 26 files)
 
 **Scanner Implementations (19):**
+
 - 5 Java scanners moved to `impl/java/`
 - 5 Python scanners moved to `impl/python/`
 - 3 .NET scanners moved to `impl/dotnet/`
@@ -321,6 +331,7 @@ impl/
 - 3 Schema scanners moved to `impl/schema/`
 
 **Test Files (6):**
+
 - 3 Java tests moved to `impl/java/`
 - 1 Python test moved to `impl/python/`
 - 1 .NET test moved to `impl/dotnet/`
@@ -328,6 +339,7 @@ impl/
 - `ScannersMetadataTest` updated with new imports
 
 **Configuration (1):**
+
 - `META-INF/services/com.docarchitect.core.scanner.Scanner` updated with new package paths
 
 ### Verification

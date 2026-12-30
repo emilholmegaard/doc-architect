@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-016-security-findings-reduction
-title: ADR-016: Security Findings Reduction
+title: "ADR-016: Security Findings Reduction"
 description: Address 1121 security scanning findings through code fixes, configuration optimization, and scanner tuning
 tags:
   - adr
@@ -11,6 +10,7 @@ tags:
   - testing
   - docker
 ---
+
 # ADR-016: Security Findings Reduction
 
 | Property | Value |
@@ -41,12 +41,15 @@ We will address findings in four categories:
 ### 1. Fix Actual Java Code Issues
 
 **JaxRsApiScanner.java:518** - Null pointer dereference
+
 - Reorder null checks to validate `methodPath` before calling `.startsWith()`
 
 **JaxRsApiScanner.java:285** - Unused parameter
+
 - Add `@SuppressWarnings("unused")` for `components` parameter (reserved for future use)
 
 **AspNetCoreApiScanner.java:233** - Missing @Override
+
 - Add `@Override` annotation to `shouldScanFile()` method
 
 ### 2. Exclude ANTLR-Generated Code from CodeQL
@@ -64,16 +67,19 @@ Update `.github/workflows/weekly.yml` to use this configuration.
 ### 3. Configure Trivy Scanner for Better Signal-to-Noise
 
 **Workflow changes** (`.github/workflows/docker-security-scan.yml`):
+
 - Change severity filter: `CRITICAL,HIGH` only (was `CRITICAL,HIGH,MEDIUM`)
 - Add `ignore-unfixed: true` to exclude vulnerabilities with no patches
 
 **Create `.trivyignore`** to document accepted base image risks:
+
 - `CVE-2024-58251`, `CVE-2025-46394` - BusyBox issues awaiting Alpine fixes
 - `CVE-2022-3219` - GnuPG informational, not exploitable in our context
 
 ### 4. Fix Docker Permission Issues in Test Scripts
 
 Add `mkdir -p "$(pwd)/output/{project}"` before Docker runs in all 14 test scripts:
+
 - Creates output directories with correct permissions before volume mount
 - Prevents "Failed to write file" errors in non-root container user context
 
@@ -113,10 +119,12 @@ Add `mkdir -p "$(pwd)/output/{project}"` before Docker runs in all 14 test scrip
 ## Files Changed
 
 **Code Fixes:**
+
 - `doc-architect-core/src/main/java/com/docarchitect/core/scanner/impl/java/JaxRsApiScanner.java`
 - `doc-architect-core/src/main/java/com/docarchitect/core/scanner/impl/dotnet/AspNetCoreApiScanner.java`
 
 **Test Scripts (all 14):**
+
 - `examples/test-spring-microservices.sh`
 - `examples/test-dotnet-solution.sh`
 - `examples/test-python-fastapi.sh`
@@ -133,6 +141,7 @@ Add `mkdir -p "$(pwd)/output/{project}"` before Docker runs in all 14 test scrip
 - `examples/test-dotnet-eshoponcontainers.sh`
 
 **Configuration:**
+
 - `.github/codeql-config.yml` (new)
 - `.github/workflows/weekly.yml`
 - `.github/workflows/docker-security-scan.yml`

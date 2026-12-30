@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-001-multi-module-maven-structure
-title: ADR-001: Multi-Module Maven Structure
+title: "ADR-001: Multi-Module Maven Structure"
 description: Establish a parent POM with core and CLI modules for DocArchitect
 tags:
   - adr
@@ -9,6 +8,7 @@ tags:
   - maven
   - build
 ---
+
 # ADR-001: Multi-Module Maven Structure
 
 | Property | Value |
@@ -72,6 +72,7 @@ doc-architect/
 **Purpose:** Core abstractions, domain models, and utilities
 
 **Contains:**
+
 - SPI interfaces: `Scanner`, `DiagramGenerator`, `OutputRenderer`
 - Domain records: `Component`, `Dependency`, `ApiEndpoint`, `MessageFlow`, `DataEntity`, `Relationship`, `ArchitectureModel`
 - Context/result models: `ScanContext`, `ScanResult`, `GeneratorConfig`, `GeneratedDiagram`, etc.
@@ -79,11 +80,13 @@ doc-architect/
 - SPI registration: `META-INF/services/` files
 
 **Dependencies:**
+
 - Minimal: `snakeyaml`, `slf4j-api` only
 - No CLI dependencies
 - No implementation dependencies
 
 **Consumers:**
+
 - CLI module
 - Future Maven/Gradle plugins
 - Third-party scanner/generator implementations
@@ -93,16 +96,19 @@ doc-architect/
 **Purpose:** Command-line interface application
 
 **Contains:**
+
 - Picocli commands: `InitCommand`, `ScanCommand`, `GenerateCommand`, `ListCommand`, `ValidateCommand`, `DiffCommand`
 - CLI orchestration logic
 - Fat JAR packaging with Maven Shade Plugin
 
 **Dependencies:**
+
 - `doc-architect-core` (internal dependency)
 - `picocli` (CLI framework)
 - `logback-classic` (logging implementation)
 
 **Output:**
+
 - `docarchitect.jar` - Executable fat JAR with all dependencies
 
 ## Rationale
@@ -114,10 +120,12 @@ Separates core abstractions from CLI to improve reuse, testing, and extensibilit
 ### Single Module
 
 **Pros:**
+
 - Simpler initial setup
 - Fewer POMs to maintain
 
 **Cons:**
+
 - CLI and core logic tightly coupled
 - Cannot reuse core logic in other contexts
 - Difficult to version APIs independently
@@ -128,11 +136,13 @@ Separates core abstractions from CLI to improve reuse, testing, and extensibilit
 ### Gradle Multi-Project Build
 
 **Pros:**
+
 - More flexible build scripts (Kotlin DSL)
 - Faster incremental builds
 - Better dependency resolution
 
 **Cons:**
+
 - Team has stronger Maven expertise
 - Maven ecosystem is more mature for Java libraries
 - Maven Central publishing is simpler with Maven
@@ -143,10 +153,12 @@ Separates core abstractions from CLI to improve reuse, testing, and extensibilit
 ### Monorepo with Separate Git Repositories
 
 **Pros:**
+
 - Complete module independence
 - Independent versioning and release cycles
 
 **Cons:**
+
 - Coordination overhead for breaking changes
 - Requires separate CI/CD pipelines
 - More complex for contributors
@@ -157,9 +169,11 @@ Separates core abstractions from CLI to improve reuse, testing, and extensibilit
 ### Three Modules (core + spi + cli)
 
 **Pros:**
+
 - Even stronger separation between domain and SPI
 
 **Cons:**
+
 - Over-engineering for current needs
 - More POMs to maintain
 - Confusing for third-party developers (which module to depend on?)

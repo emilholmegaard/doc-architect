@@ -1,5 +1,4 @@
 ---
-# Backstage TechDocs metadata
 id: adr-020-upgrade-java-21-to-25
 title: "ADR-020: Upgrade Java Runtime from 21 to 25 (LTS)"
 description: Upgrade the Java runtime from LTS version 21 to LTS version 25
@@ -31,6 +30,7 @@ support window. Moving to Java 25 ensures the project stays on a supported LTS b
 from new platform capabilities.
 
 Key drivers:
+
 - Java 25 is the current LTS (supported through ~2030); Java 21 LTS support continues but Java 25 is the active LTS.
 - New language/API features available (value types preview, pattern matching enhancements, etc.).
 - All project dependencies (Jackson, Logback, JUnit 5, Mockito, ANTLR4, ArchUnit, etc.) are already compatible
@@ -72,10 +72,12 @@ artifact version. The current `jackson.version=2.18.6` is the correct latest sta
 **Description:** Keep Java 21 and defer the upgrade to a later cycle.
 
 **Pros:**
+
 - Zero migration effort.
 - Java 21 is still receiving security patches until 2028.
 
 **Cons:**
+
 - No access to Java 25 language/performance improvements.
 - Technical debt grows as the gap between runtime and latest LTS widens.
 - Dockerfile was already updated to Java 25, creating an inconsistency.
@@ -88,9 +90,11 @@ making the upgrade low-risk and overdue.
 **Description:** Use Java 24 as an intermediate.
 
 **Pros:**
+
 - Smaller version jump.
 
 **Cons:**
+
 - Java 24 is a non-LTS release with a 6-month support window, not suitable as a stable baseline.
 - No benefit over going straight to Java 25 LTS.
 

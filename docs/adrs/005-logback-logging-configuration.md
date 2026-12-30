@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-005-logback-logging-configuration
-title: ADR-005: Logback Logging Configuration
+title: "ADR-005: Logback Logging Configuration"
 description: Adopt Logback Classic with environment-specific configurations for scanner logging
 tags:
   - adr
@@ -9,6 +8,7 @@ tags:
   - logging
   - slf4j
 ---
+
 # ADR-005: Logback Logging Configuration
 
 | Property | Value |
@@ -32,6 +32,7 @@ During Week 3 refactoring, we extracted `AbstractScanner` base classes that init
 - No file logging capability for debugging production issues
 
 With 19 scanners now using SLF4J loggers, we needed a production-ready logging solution that supports:
+
 - Configurable log levels (per package or globally)
 - Different behavior for production vs. test environments
 - Optional file logging for production debugging
@@ -79,6 +80,7 @@ Add `logback-classic` as a runtime dependency in `doc-architect-core/pom.xml`:
 ### 4. Environment Variable Controls
 
 Support fine-grained log level control via environment variables:
+
 - `LOGBACK_LEVEL` - Global log level
 - `SCANNER_LOG_LEVEL` - Scanner package log level
 - `GENERATOR_LOG_LEVEL` - Generator package log level
@@ -124,10 +126,12 @@ Provides consistent, configurable logging across scanners with environment-speci
 ### Alternative 1: `slf4j-simple`
 
 **Pros:**
+
 - Minimal dependency (~10KB)
 - No configuration files needed
 
 **Cons:**
+
 - Fixed log level (System.err only)
 - No file logging support
 - No runtime configurability
@@ -138,11 +142,13 @@ Provides consistent, configurable logging across scanners with environment-speci
 ### Alternative 2: Log4j2
 
 **Pros:**
+
 - High performance (async logging)
 - Rich feature set
 - Flexible configuration
 
 **Cons:**
+
 - Recent security vulnerabilities (Log4Shell)
 - More complex configuration
 - Larger dependency footprint
@@ -152,10 +158,12 @@ Provides consistent, configurable logging across scanners with environment-speci
 ### Alternative 3: Java Util Logging (JUL)
 
 **Pros:**
+
 - Built into Java platform
 - Zero dependencies
 
 **Cons:**
+
 - Poor performance
 - Awkward configuration (properties files)
 - Limited adoption in modern projects

@@ -1,6 +1,6 @@
 ---
 id: adr-014-integration-testing-docker-packaging
-title: ADR-014: Integration Testing and Docker Packaging Strategy
+title: "ADR-014: Integration Testing and Docker Packaging Strategy"
 description: Defines comprehensive integration testing approach and Docker containerization strategy for DocArchitect
 tags:
   - adr
@@ -31,6 +31,7 @@ After implementing 19 scanners across 6 technology ecosystems, 3 diagram generat
 4. **Local development workflow**: Enable developers to test changes without complex setup
 
 **Key Requirements from Issue #9:**
+
 - Docker image size < 200MB
 - Multi-stage build optimization
 - Integration test fixtures representing real microservice architectures
@@ -38,6 +39,7 @@ After implementing 19 scanners across 6 technology ecosystems, 3 diagram generat
 - Docker Compose for local development with databases and message brokers
 
 **Constraints:**
+
 - Must support Windows, Linux, and macOS development environments
 - CI/CD pipeline must remain fast (< 5 minutes total)
 - Test fixtures must be realistic but small enough for quick execution
@@ -57,6 +59,7 @@ Create realistic project fixtures in `doc-architect-cli/src/test/resources/fixtu
 - **.NET ASP.NET** (`dotnet-aspnet/`): REST APIs, Entity Framework models, NuGet packages
 
 Each fixture represents a complete microservice with:
+
 - Dependency management files (pom.xml, pyproject.toml, .csproj)
 - REST API controllers with multiple endpoints (GET, POST, PUT, DELETE)
 - Data models/entities with relationships
@@ -66,6 +69,7 @@ Each fixture represents a complete microservice with:
 ### 2. End-to-End Integration Tests
 
 Implement `EndToEndScanningTest` with:
+
 - Scanner discovery via SPI (ServiceLoader)
 - Complete pipeline execution: Scan → Aggregate → Generate → Render
 - Assertions validating component detection across all technology stacks
@@ -74,6 +78,7 @@ Implement `EndToEndScanningTest` with:
 ### 3. Performance Benchmarks
 
 Implement `PerformanceBenchmarkTest` (enabled via `-DrunPerformanceTests=true`) with:
+
 - **CI Mode benchmark**: < 30 seconds for small projects
 - **Full Scan benchmark**: < 2 minutes for medium projects (all fixtures combined)
 - **Scanner discovery overhead**: < 1 second
@@ -83,6 +88,7 @@ Implement `PerformanceBenchmarkTest` (enabled via `-DrunPerformanceTests=true`) 
 ### 4. Docker Image Validation
 
 Implement `DockerImageTest` (enabled via `-DrunDockerTests=true`) with:
+
 - Dockerfile validation (multi-stage build, non-root user, health check)
 - Image build success verification
 - Image size validation (< 200MB)
@@ -91,6 +97,7 @@ Implement `DockerImageTest` (enabled via `-DrunDockerTests=true`) with:
 ### 5. Docker Multi-Stage Build
 
 Use existing optimized Dockerfile:
+
 - **Build stage**: `maven:3-eclipse-temurin-21-alpine` for compilation
 - **Runtime stage**: `eclipse-temurin:21-jre-alpine` for execution
 - Non-root user (`docarchitect:docarchitect`)
@@ -100,6 +107,7 @@ Use existing optimized Dockerfile:
 ### 6. Docker Compose for Local Development
 
 Provide `docker-compose.yml` with:
+
 - `doc-architect` service (main CLI application)
 - `postgres` service (for database scanner testing)
 - `zookeeper` + `kafka` services (for message flow scanner testing)
@@ -148,11 +156,13 @@ Provide `docker-compose.yml` with:
 **Description:** Use simple 3-5 file fixtures instead of realistic microservices
 
 **Pros:**
+
 - Faster test execution
 - Easier to maintain
 - Smaller test resources
 
 **Cons:**
+
 - Misses real-world edge cases
 - Doesn't validate complex project structures
 - Poor documentation value
@@ -164,11 +174,13 @@ Provide `docker-compose.yml` with:
 **Description:** Mock scanner implementations instead of testing real fixtures
 
 **Pros:**
+
 - Fast execution
 - Isolated component testing
 - No test fixture maintenance
 
 **Cons:**
+
 - Doesn't validate actual scanner behavior
 - Mocks can drift from reality
 - No end-to-end validation
@@ -180,11 +192,13 @@ Provide `docker-compose.yml` with:
 **Description:** Package as Helm chart instead of Docker Compose
 
 **Pros:**
+
 - Production-grade deployment
 - Scalability support
 - Cloud-native approach
 
 **Cons:**
+
 - Overkill for local development
 - Complex setup (requires Kubernetes cluster)
 - Steep learning curve
@@ -196,11 +210,13 @@ Provide `docker-compose.yml` with:
 **Description:** Use GraalVM native-image instead of Docker
 
 **Pros:**
+
 - Faster startup time
 - Smaller binary size
 - No JVM required
 
 **Cons:**
+
 - Complex build process
 - Limited reflection support (breaks SPI)
 - Platform-specific binaries (Windows, Linux, macOS)
@@ -288,6 +304,7 @@ docker-compose down -v
 ### Test Fixture Maintenance
 
 When scanners evolve:
+
 1. Update fixtures to include new patterns
 2. Update test assertions to match new component counts
 3. Add new fixture subdirectories for new technologies

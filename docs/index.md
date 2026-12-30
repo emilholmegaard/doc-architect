@@ -1,14 +1,12 @@
 ---
 id: readme
-title: Documentation Architecture Repository
-description: Central repository for architecture documentation, ADRs, and design decisions
+title: DocArchitect
+description: Automated architecture documentation from source code
 tags:
   - documentation
   - adr
   - architecture
 ---
-
-# Documentation Architecture
 
 # DocArchitect
 

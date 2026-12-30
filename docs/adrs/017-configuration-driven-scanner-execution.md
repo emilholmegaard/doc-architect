@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-017-configuration-driven-scanner-execution
-title: ADR-017: Configuration-Driven Scanner Execution
+title: "ADR-017: Configuration-Driven Scanner Execution"
 description: Fix critical bug where CLI discovered scanners but executed 0 scanners due to missing configuration loading
 tags:
   - adr
@@ -10,6 +9,7 @@ tags:
   - bug-fix
   - yaml
 ---
+
 # ADR-017: Configuration-Driven Scanner Execution
 
 | Property | Value |
@@ -47,11 +47,13 @@ scanners:
 ```
 
 **Actual Scanner IDs**:
+
 - `MavenDependencyScanner.java`: `SCANNER_ID = "maven-dependencies"`
 - `SpringRestApiScanner.java`: `SCANNER_ID = "spring-rest-api"` (not spring-mvc-api!)
 - `JpaEntityScanner.java`: `SCANNER_ID = "jpa-entities"`
 
 **Result**: Scanner discovered 19 scanners, but executed **0** because:
+
 1. Config was never loaded, so no filtering happened
 2. Even if loaded, `spring-mvc-api` wouldn't match `spring-rest-api`
 
@@ -136,6 +138,7 @@ private Map<String, ScanResult> executeScanners(List<Scanner> scanners, ProjectC
 ### 4. Scanner ID Corrections
 
 Fix all scanner ID mismatches in config files:
+
 - `spring-mvc-api` → `spring-rest-api`
 
 ### 5. Comprehensive Validation

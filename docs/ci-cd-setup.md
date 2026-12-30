@@ -1,3 +1,12 @@
+---
+id: ci-cd-setup
+title: CI/CD and Security Infrastructure
+description: Workflows, dependency updates and security scans of DocArchitect
+tags:
+  - ci-cd
+  - security
+---
+
 # CI/CD and Security Infrastructure
 
 ## Overview
@@ -11,14 +20,14 @@ This project now includes comprehensive CI/CD pipelines with Docker security sca
 Workflows are modular and composable - use simple workflows for PRs, comprehensive for nightly builds.
 
 #### Reusable Workflows
-- **[build.yml](../.github/workflows/build.yml)** - Build and test application
-- **[docker-build.yml](../.github/workflows/docker-build.yml)** - Build Docker images
-- **[docker-security-scan.yml](../.github/workflows/docker-security-scan.yml)** - Security scanning
+- **[build.yml](https://github.com/emilholmegaard/doc-architect/blob/main/.github/workflows/build.yml)** - Build and test application
+- **[docker-build.yml](https://github.com/emilholmegaard/doc-architect/blob/main/.github/workflows/docker-build.yml)** - Build Docker images
+- **[docker-security-scan.yml](https://github.com/emilholmegaard/doc-architect/blob/main/.github/workflows/docker-security-scan.yml)** - Security scanning
 
 #### Main Workflows
-- **[pr.yml](../.github/workflows/pr.yml)** - Fast PR checks (build + Docker build only)
-- **[merge.yml](../.github/workflows/merge.yml)** - On merge: build, push Docker, security scan
-- **[nightly.yml](../.github/workflows/nightly.yml)** - Comprehensive nightly checks:
+- **[pr.yml](https://github.com/emilholmegaard/doc-architect/blob/main/.github/workflows/pr.yml)** - Fast PR checks (build + Docker build only)
+- **[merge.yml](https://github.com/emilholmegaard/doc-architect/blob/main/.github/workflows/merge.yml)** - On merge: build, push Docker, security scan
+- **[weekly.yml](https://github.com/emilholmegaard/doc-architect/blob/main/.github/workflows/weekly.yml)** - Comprehensive nightly checks:
   - Integration tests
   - Code quality analysis
   - Full security scanning (Trivy, Grype, CodeQL)
@@ -28,16 +37,18 @@ Workflows are modular and composable - use simple workflows for PRs, comprehensi
 
 ### 2. Dependency Management
 
-#### [.github/dependabot.yml](.github/dependabot.yml)
+#### [.github/dependabot.yml](https://github.com/emilholmegaard/doc-architect/blob/main/.github/dependabot.yml)
 Automated dependency updates:
+
 - Maven dependencies (weekly)
 - Docker base images (weekly)
 - GitHub Actions (weekly)
 
 ### 3. Build Configuration
 
-#### [pom.xml](pom.xml)
+#### [pom.xml](https://github.com/emilholmegaard/doc-architect/blob/main/pom.xml)
 Maven configuration with:
+
 - JUnit 5 for testing
 - Mockito for mocking
 - AssertJ for fluent assertions
@@ -46,8 +57,9 @@ Maven configuration with:
 - SpotBugs for static analysis
 - OWASP Dependency Check
 
-#### [Dockerfile](Dockerfile)
+#### [Dockerfile](https://github.com/emilholmegaard/doc-architect/blob/main/Dockerfile)
 Multi-stage Docker build:
+
 - Stage 1: Maven build (compile and package)
 - Stage 2: Lightweight runtime image
 - Non-root user for security
@@ -56,13 +68,15 @@ Multi-stage Docker build:
 
 ### 4. Test Infrastructure
 
-#### [src/test/java/com/docarchitect/](src/test/java/com/docarchitect/)
+#### [src/test/java/com/docarchitect/](https://github.com/emilholmegaard/doc-architect/tree/main/doc-architect-cli/src/test/java/com/docarchitect)
 Test structure ready for implementation:
+
 - `ExampleTest.java` - Unit test template
 - `ExampleIntegrationTest.java` - Integration test template
 
 #### [testing.md](testing.md)
 Complete testing guide with:
+
 - Test structure and conventions
 - Running tests locally
 - CI/CD integration details
@@ -71,15 +85,12 @@ Complete testing guide with:
 
 ### 5. Security Configuration
 
-#### [.github/dependency-check-suppressions.xml](.github/dependency-check-suppressions.xml)
+#### [.github/dependency-check-suppressions.xml](https://github.com/emilholmegaard/doc-architect/blob/main/.github/dependency-check-suppressions.xml)
 OWASP dependency check suppressions for false positives
-
-#### [.dockerignore](.dockerignore)
-Optimized Docker build context exclusions
 
 ### 6. Basic Application
 
-#### [src/main/java/com/docarchitect/DocArchitectCLI.java](src/main/java/com/docarchitect/DocArchitectCLI.java)
+#### [src/main/java/com/docarchitect/DocArchitectCLI.java](https://github.com/emilholmegaard/doc-architect/blob/main/doc-architect-cli/src/main/java/com/docarchitect/DocArchitectCLI.java)
 Minimal Picocli-based CLI entry point
 
 ## Security Features
@@ -121,6 +132,7 @@ Minimal Picocli-based CLI entry point
 ### CI/CD Pipeline
 
 Workflows run based on event:
+
 - **PR**: Fast build and Docker build checks only
 - **Merge**: Build, push Docker image, security scan
 - **Nightly**: Full comprehensive suite with all checks

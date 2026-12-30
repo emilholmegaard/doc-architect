@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-007
-title: ADR-007: TechDocs as Documentation Solution
+title: "ADR-007: TechDocs as Documentation Solution"
 description: Decision to adopt TechDocs as the primary documentation solution
 tags:
   - adr
@@ -10,6 +9,7 @@ tags:
   - backstage
   - techdocs
 ---
+
 # ADR-007: TechDocs as Documentation Solution
 
 | Property | Value |

@@ -14,7 +14,8 @@ The documentation uses the `awesome-pages` plugin for dynamic navigation:
 
 1. Create your ADR file: `docs/adrs/NNN-short-title.md`
 2. Follow the template in `docs/adrs/TEMPLATE.md`
-3. The ADR will automatically appear in the navigation menu
+3. Put the title in quotes if it contains a colon, as in the template. Otherwise the metadata is shown as text.
+4. The ADR will automatically appear in the navigation menu
 
 ### Adding New Documentation
 
@@ -66,6 +67,6 @@ docs/
 
 - **mkdocs.yml**: Main MkDocs configuration (theme, plugins, extensions)
 - **docs/.pages**: Navigation structure for main sections
-- **docs/adrs/.pages**: Navigation structure for ADRs (template first, then auto-discover)
+- **docs/adrs/.pages**: Navigation structure for ADRs (auto-discover, template last)
 - **docs-requirements.txt**: Python dependencies for building docs
 

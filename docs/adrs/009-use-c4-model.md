@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-009
-title: ADR-009: Use C4 Model for Architecture Documentation
+title: "ADR-009: Use C4 Model for Architecture Documentation"
 description: Decision to adopt the C4 model for visualizing and documenting software architecture
 tags:
   - adr
@@ -10,6 +9,7 @@ tags:
   - c4-model
   - visualization
 ---
+
 # ADR-009: Use C4 Model for Architecture Documentation
 
 | Property | Value |

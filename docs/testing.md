@@ -1,3 +1,11 @@
+---
+id: testing
+title: Testing Guide
+description: Test structure and tools of DocArchitect
+tags:
+  - testing
+---
+
 # Testing Guide
 
 This document outlines the testing infrastructure for DocArchitect.
@@ -83,6 +91,7 @@ class WorkflowIntegrationTest {
 ## CI/CD Integration
 
 Tests run automatically on:
+
 - Every push to main/develop branches
 - Every pull request
 - Nightly scheduled runs
@@ -90,6 +99,7 @@ Tests run automatically on:
 ### GitHub Actions Workflow
 
 See `.github/workflows/ci.yml` for the complete CI/CD setup including:
+
 - Unit tests
 - Integration tests
 - Code coverage reporting

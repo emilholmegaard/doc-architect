@@ -1,7 +1,6 @@
 ---
-# Backstage TechDocs metadata
 id: adr-010
-title: ADR-010: Event-Driven Architecture for System Integration
+title: "ADR-010: Event-Driven Architecture for System Integration"
 description: Decision to adopt event-driven architecture for integrating microservices
 tags:
   - adr
@@ -10,6 +9,7 @@ tags:
   - event-driven
   - messaging
 ---
+
 # ADR-010: Event-Driven Architecture for System Integration
 
 | Property | Value |

@@ -33,9 +33,26 @@ jobs:
         run: |
           pip install -r docs-requirements.txt
 
+      - name: Check page metadata
+        run: |
+          python - <<'EOF'
+          import pathlib, re, sys, yaml
+          errors = []
+          for page in sorted(pathlib.Path("docs").rglob("*.md")):
+              if page == pathlib.Path("docs/README.md"):
+                  continue
+              match = re.match(r"---\n(.*?)\n---\n", page.read_text(encoding="utf-8"), re.S)
+              try:
+                  if not (yaml.safe_load(match[1]) if match else {}).get("title"):
+                      errors.append(f"{page}: no title in the metadata")
+              except (yaml.YAMLError, AttributeError) as e:
+                  errors.append(f"{page}: invalid metadata: {e}")
+          sys.exit("\n".join(errors) or 0)
+          EOF
+
       - name: Generate TechDocs
         run: |
-          mkdocs build
+          mkdocs build --strict
 
       - name: Download latest Sokrates reports
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
