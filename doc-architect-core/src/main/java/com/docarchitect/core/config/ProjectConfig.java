@@ -135,14 +135,30 @@ public record ProjectConfig(
      * @param enabled list of enabled scanner IDs (EXPLICIT mode only)
      * @param groups list of scanner groups (GROUPS mode only)
      * @param config scanner-specific configuration
+     * @param includeTestCode whether to scan test code (default: false)
+     * @param testCodePatterns glob patterns that replace the default test code patterns
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record ScannerConfig(
         @JsonProperty("mode") ScannerMode mode,
         @JsonProperty("enabled") List<String> enabled,
         @JsonProperty("groups") List<String> groups,
-        @JsonProperty("config") Map<String, Object> config
+        @JsonProperty("config") Map<String, Object> config,
+        @JsonProperty("includeTestCode") Boolean includeTestCode,
+        @JsonProperty("testCodePatterns") List<String> testCodePatterns
     ) {
+        /**
+         * Creates a scanner configuration that skips test code.
+         *
+         * @param mode scanner selection mode
+         * @param enabled list of enabled scanner IDs
+         * @param groups list of scanner groups
+         * @param config scanner-specific configuration
+         */
+        public ScannerConfig(ScannerMode mode, List<String> enabled, List<String> groups, Map<String, Object> config) {
+            this(mode, enabled, groups, config, false, List.of());
+        }
+
         /**
          * Get the effective scanner mode.
          *
@@ -208,11 +224,39 @@ public record ProjectConfig(
      * Output configuration.
      *
      * @param directory output directory path
-     * @param generateIndex whether to generate index.md
+     * @param generateIndex whether to generate index.md (default: true)
+     * @param layout "hierarchical" (default) or "flat"
+     * @param json export of the architecture model as JSON (default: enabled)
+     * @param openapi export of REST endpoints as OpenAPI (default: disabled)
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record OutputConfig(
         @JsonProperty("directory") String directory,
-        @JsonProperty("generateIndex") Boolean generateIndex
+        @JsonProperty("generateIndex") Boolean generateIndex,
+        @JsonProperty("layout") String layout,
+        @JsonProperty("json") ExportConfig json,
+        @JsonProperty("openapi") ExportConfig openapi
+    ) {
+        /**
+         * Creates an output configuration with default layout and exports.
+         *
+         * @param directory output directory path
+         * @param generateIndex whether to generate index.md
+         */
+        public OutputConfig(String directory, Boolean generateIndex) {
+            this(directory, generateIndex, null, null, null);
+        }
+    }
+
+    /**
+     * Configuration of a machine-readable export.
+     *
+     * @param enabled whether to write the export; null means the default for that export
+     * @param path file path relative to the output directory; null means the default path
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ExportConfig(
+        @JsonProperty("enabled") Boolean enabled,
+        @JsonProperty("path") String path
     ) {}
 }

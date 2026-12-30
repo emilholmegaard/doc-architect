@@ -425,7 +425,8 @@ func TestRoutes(t *testing.T) {
 """);
 
         // When: Scanner is executed
-        ScanResult result = scanner.scan(context);
+        assertThat(scanner.scan(context).apiEndpoints()).as("test code is skipped by default").isEmpty();
+        ScanResult result = scanner.scan(createContextWithTestCode());
 
         // Then: Should extract routes from test files
         assertThat(result.success()).isTrue();

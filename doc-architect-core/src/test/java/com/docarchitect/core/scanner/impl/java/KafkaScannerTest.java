@@ -231,7 +231,8 @@ public class KafkaIntegrationTest {
 }
 """);
 
-        ScanResult result = scanner.scan(context);
+        assertThat(scanner.scan(context).messageFlows()).as("test code is skipped by default").isEmpty();
+        ScanResult result = scanner.scan(createContextWithTestCode());
 
         // Should find message flows in test files that contain Kafka patterns
         assertThat(result.messageFlows()).hasSize(1);

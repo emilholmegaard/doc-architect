@@ -181,7 +181,7 @@ public class PipPoetryDependencyScanner extends AbstractJacksonScanner {
 
         List<Dependency> dependencies = new ArrayList<>();
         List<Component> components = new ArrayList<>();
-        String sourceComponentId = IdGenerator.generate(context.rootPath().toString());
+        String sourceComponentId = IdGenerator.generate("pip", context.rootPath().getFileName().toString());
 
         // Create component for the Python project
         Component pythonProject = new Component(

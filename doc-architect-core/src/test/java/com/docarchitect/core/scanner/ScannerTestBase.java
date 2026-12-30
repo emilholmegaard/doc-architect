@@ -115,4 +115,19 @@ public abstract class ScannerTestBase {
             Map.of()
         );
     }
+
+    /**
+     * Creates a new ScanContext that also scans test code, which is skipped by default.
+     *
+     * @return new ScanContext instance
+     */
+    protected ScanContext createContextWithTestCode() {
+        return new ScanContext(
+            tempDir,
+            List.of(tempDir),
+            Map.of(),
+            Map.of(ScanContext.SETTING_INCLUDE_TEST_CODE, "true"),
+            Map.of()
+        );
+    }
 }

@@ -30,7 +30,7 @@ project:
 
 repositories:
   - name: "fastapi-app"
-    path: "./backend/app"
+    path: "./backend"
 
 scanners:
   mode: auto

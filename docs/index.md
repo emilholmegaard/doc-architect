@@ -18,26 +18,42 @@ DocArchitect scans your codebase and automatically generates architecture docume
 
 ## Features
 
-- 🔍 **Multi-language support**: Java, Kotlin, Python, C#/.NET, Node.js, Go
-- 📊 **Multiple diagram formats**: Mermaid, PlantUML, D2, Structurizr DSL
-- 🗄️ **Database support**: PostgreSQL, MSSQL, MongoDB
-- 📡 **API detection**: REST, GraphQL, gRPC, Avro schemas
-- 📬 **Messaging support**: Kafka, RabbitMQ, Azure Service Bus
+- 🔍 **Multi-language support**: Java, Python, C#/.NET, JavaScript/TypeScript, Go, PHP, Ruby
+- 📊 **Output formats**: Mermaid diagrams in Markdown, Markdown catalogs, JSON model, OpenAPI, Sokrates scope
+- 🗄️ **Data models**: JPA, MongoDB, SQLAlchemy, Django ORM, Entity Framework, Eloquent, Doctrine, SQL migrations
+- 📡 **API detection**: REST, GraphQL, gRPC
+- 📬 **Messaging support**: Kafka, Kafka Streams, RabbitMQ, Celery, Faust, Sidekiq, Avro schemas
+- 🔁 **Change detection**: Compare with a baseline and fail a build on breaking changes
 - 🐳 **Docker packaged**: Run anywhere without dependencies
 - 🔌 **Plugin architecture**: Easy to extend with custom scanners
 
 ## Quick Start
 
 ```bash
-# Pull the Docker image
-docker pull ghcr.io/emilholmegaard/doc-architect:latest
+# Run the published image under a short name
+alias doc-architect='docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/workspace" ghcr.io/emilholmegaard/doc-architect:latest'
 
-# Initialize configuration in your project
-docker run -v $(pwd):/workspace doc-architect init
+# Create docarchitect.yaml in your project (optional)
+doc-architect init
 
-# Generate documentation
-docker run -v $(pwd):/workspace -v $(pwd)/docs:/output doc-architect scan
+# Write documentation to docs/architecture
+doc-architect scan
 ```
+
+`--user` makes the generated files belong to you. The container's own user can't write to your project on Linux.
+
+## Commands
+
+| Command | Purpose |
+|---------|---------|
+| `init` | Create a `docarchitect.yaml` with default settings |
+| `validate` | Check `docarchitect.yaml` for unknown settings, scanners and missing directories |
+| `scan` | Scan the project and write the documentation. `--dry-run` only prints a summary |
+| `generate --type er-diagram` | Create diagrams again from the saved `model.json`, without scanning |
+| `diff --baseline model.json` | List what changed since a saved model |
+| `list scanners` | List scanners, generators or renderers |
+
+`doc-architect <command> --help` lists all options.
 
 ## Architecture
 
@@ -61,22 +77,20 @@ docker run -v $(pwd):/workspace -v $(pwd)/docs:/output doc-architect scan
 │                          Scanner Categories                         │
 ├─────────────────────────────────────────────────────────────────────┤
 │  Dependencies:        │  APIs:              │  Messaging:           │
-│  • Maven (pom.xml)    │  • Spring MVC       │  • Kafka              │
-│  • Gradle             │  • JAX-RS           │  • RabbitMQ           │
-│  • npm/yarn           │  • FastAPI          │  • Azure Service Bus  │
-│  • pip/poetry         │  • Flask            │  • Avro Schemas       │
-│  • NuGet (.csproj)    │  • ASP.NET Core     │  • AsyncAPI specs     │
-│  • Go modules         │  • Express.js       │                       │
-│                       │  • GraphQL          │                       │
-│                       │  • gRPC/Protobuf    │                       │
+│  • Maven, Gradle      │  • Spring, JAX-RS   │  • Kafka              │
+│  • npm                │  • FastAPI, Flask   │  • Kafka Streams      │
+│  • pip/Poetry         │  • ASP.NET Core     │  • RabbitMQ           │
+│  • NuGet, .sln        │  • Express.js       │  • Celery, Faust      │
+│  • Go modules         │  • Laravel, Symfony │  • Sidekiq            │
+│  • Composer           │  • Rails, Go routers│  • Avro schemas       │
+│  • Bundler            │  • GraphQL, gRPC    │  • REST events        │
 ├───────────────────────┼─────────────────────┼───────────────────────┤
-│  Database:            │  Structure:         │  Integration:         │
-│  • JPA/Hibernate      │  • Module detection │  • Sokrates scope     │
-│  • SQLAlchemy         │  • Service bounds   │    file generation    │
-│  • Django ORM         │  • Layer analysis   │  • OpenAPI export     │
-│  • Entity Framework   │                     │  • AsyncAPI export    │
-│  • Mongoose           │                     │                       │
-│  • SQL migrations     │                     │                       │
+│  Data:                │  Structure:         │  Exports:             │
+│  • JPA, MongoDB       │  • Spring components│  • JSON model         │
+│  • SQLAlchemy, Django │  • Django apps      │  • OpenAPI            │
+│  • Entity Framework   │  • .NET projects    │  • Sokrates scope     │
+│  • Eloquent, Doctrine │  • PHP classes      │                       │
+│  • SQL migrations     │  • HTTP clients     │                       │
 └───────────────────────┴─────────────────────┴───────────────────────┘
 ```
 
@@ -102,11 +116,15 @@ Enable scanners by technology group for targeted scanning of specific language e
 ```yaml
 scanners:
   groups:
-    - java      # Maven, Gradle, Spring, JPA, Kafka Streams
-    - python    # pip/poetry, FastAPI, Flask, SQLAlchemy, Django
-    - dotnet    # NuGet, ASP.NET Core, Entity Framework
-    - javascript # npm, Express.js
-    - go        # go.mod dependencies
+    - java        # Maven, Gradle, Spring, JAX-RS, JPA, MongoDB, Kafka, RabbitMQ, gRPC
+    - python      # pip/Poetry, FastAPI, Flask, SQLAlchemy, Django, Celery, Faust
+    - dotnet      # NuGet, ASP.NET Core, Entity Framework, Kafka, gRPC
+    - javascript  # npm, Express.js
+    - go          # Go modules, HTTP routers, structs, gRPC
+    - php         # Composer, Laravel, Symfony, Eloquent, Doctrine
+    - ruby        # Bundler, Rails, Sidekiq
+    - messaging   # Message brokers in all languages
+    - schema      # GraphQL, Avro, Protobuf, SQL migrations, REST events
 ```
 
 **When to use**: Multi-language monorepos where you want to focus on specific technology stacks.
@@ -126,7 +144,7 @@ scanners:
 
 **When to use**: Production CI/CD pipelines, when you need precise control over scanning behavior, or to optimize scan performance.
 
-**Available Scanner IDs**: See [Scanner Reference](scanners.md) for complete list.
+**Available Scanner IDs**: See the [Scanner Reference](scanners.md) or run `doc-architect list scanners`.
 
 ## Configuration
 
@@ -141,88 +159,105 @@ repositories:
   # Single repo (mono-repo mode)
   - name: "monorepo"
     path: "."
-    
-  # Or multiple repos
+
+  # Or several directories, relative to the project
   # - name: "user-service"
   #   path: "./services/user-service"
   # - name: "order-service"
-  #   url: "https://github.com/org/order-service"
-  #   branch: "main"
+  #   path: "./services/order-service"
 
 scanners:
-  # AUTO mode: Let DocArchitect automatically detect and enable scanners
-  # based on your project's technologies
+  # auto: each scanner decides whether it applies to the project
   mode: auto
 
-  # OR use explicit mode: Specify which scanners to enable
-  # enabled:
-  #   - dependencies
-  #   - rest-api
-  #   - graphql
-  #   - kafka
-  #   - database
+  # Or choose scanners by technology
+  # groups: [java, python]
 
-  # OR use groups mode: Enable scanners by technology group
-  # groups:
-  #   - java
-  #   - python
-  #   - dotnet
+  # Or choose them by ID
+  # enabled: [maven-dependencies, spring-rest-api]
+
+  # Test code is skipped unless you include it
+  includeTestCode: false
+
+  # Replaces the default patterns for test code
+  # testCodePatterns: ["**/test/**", "**/*.spec.ts"]
+
+  # Settings for a single scanner, under its ID
+  # config:
+  #   rest-event-flow:
+  #     detectCrudPatterns: false
 
 generators:
-  default: mermaid
   enabled:
     - mermaid
     - markdown
+    # - sokrates
 
 output:
   directory: "./docs/architecture"
   generateIndex: true
+  layout: hierarchical    # or flat: all files in one directory
+  json:
+    enabled: true         # architecture model, used by generate and diff
+    path: model.json
+  openapi:
+    enabled: false        # REST endpoints as OpenAPI 3.0
+    path: api/openapi.yaml  # use a .json name for JSON
 ```
+
+Paths under `json` and `openapi` are relative to the output directory.
+
+The OpenAPI export has paths, methods, path parameters and the names of request and response types.
+Scanners don't read the fields of those types, so the export has no full schemas.
 
 ## Output
 
-DocArchitect generates a complete documentation site:
-
 ```
 docs/architecture/
-├── index.md                    # Main entry point
+├── index.md                       # Statistics and links to all files
+├── model.json                     # Architecture model for generate and diff
 ├── overview/
-│   ├── system-context.md       # C4 Level 1
-│   └── container-diagram.md    # C4 Level 2
+│   ├── system-context.md          # C4 level 1
+│   └── container-diagram.md       # C4 level 2
 ├── components/
-│   └── [service-name].md       # Per-service documentation
+│   ├── component-diagram.md       # C4 level 3
+│   └── component-catalog.md       # All components with details
 ├── dependencies/
-│   ├── dependency-graph.md     # Visual dependency graph
-│   └── dependency-matrix.md    # Tabular view
+│   ├── dependency-graph.md        # Diagram
+│   └── dependency-matrix.md       # Table
 ├── api/
-│   ├── rest-endpoints.md       # REST API catalog
-│   ├── graphql-schema.md       # GraphQL types and queries
-│   └── grpc-services.md        # gRPC service definitions
+│   ├── api-catalog.md             # REST, GraphQL and gRPC endpoints
+│   ├── api-sequence.md            # Sequence diagram
+│   └── openapi.yaml               # If output.openapi is enabled
 ├── data/
-│   ├── er-diagram.md           # Entity relationship diagram
-│   └── entity-catalog.md       # Entity documentation
+│   ├── er-diagram.md              # Entity relationship diagram
+│   └── entity-catalog.md          # Entities and fields
 ├── messaging/
-│   ├── kafka-topics.md         # Topic catalog
-│   └── event-flows.md          # Message flow diagrams
+│   ├── message-flow.md            # Diagram
+│   └── message-catalog.md         # Topics, publishers and subscribers
 └── integration/
-    └── sokrates-scope.json     # Generated Sokrates config
+    └── sokrates-scope.json        # If the sokrates generator is enabled
 ```
 
 ## CI/CD Integration
 
-DocArchitect supports lightweight CI/CD mode for detecting significant changes:
+Commit a `model.json` from `scan` as the baseline, and compare each change with it:
 
 ```yaml
 # GitHub Actions example
-- name: Check Architecture Changes
+- name: Check architecture changes
   run: |
-    docker run -v $(pwd):/workspace doc-architect diff \
-      --baseline docs/architecture/.baseline.json \
-      --output docs/architecture \
+    docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/emilholmegaard/doc-architect:latest \
+      diff --baseline docs/architecture/model.json \
+      --output architecture-changes.md \
       --fail-on-breaking-changes
 ```
 
-For full CI/CD setup with security scanning, see [docs/ci-cd-setup.md](docs/ci-cd-setup.md).
+Exit codes are 0 for success, 1 for breaking changes and 2 for errors. Without `--output`, the report goes to standard output.
+Breaking changes are removed components, endpoints, entities, fields and message flows, and changed types or authentication.
+The model has no machine-specific paths and is sorted, so unchanged code gives an identical file.
+
+For full CI/CD setup with security scanning, see [docs/ci-cd-setup.md](ci-cd-setup.md).
 
 ## Extending DocArchitect
 
@@ -230,9 +265,9 @@ For full CI/CD setup with security scanning, see [docs/ci-cd-setup.md](docs/ci-c
 
 1. Implement the `Scanner` interface
 2. Register via `META-INF/services/com.docarchitect.core.scanner.Scanner`
-3. Package as JAR and mount in Docker
+3. Package as JAR and mount it in `/app/plugins`
 
-See [docs/extending.md](docs/extending.md) for details.
+See [docs/extending.md](extending.md) for details.
 
 ## Development
 
@@ -247,14 +282,14 @@ See [docs/extending.md](docs/extending.md) for details.
 docker build -t doc-architect .
 ```
 
-See [docs/testing.md](docs/testing.md) for comprehensive testing guide.
+See [docs/testing.md](testing.md) for comprehensive testing guide.
 
 ## Logging Configuration
 
 DocArchitect uses Logback for logging with the following defaults:
 
 - **Log Level**: INFO (configurable via `LOGBACK_LEVEL` environment variable)
-- **Output**: Console only
+- **Output**: Standard error, so standard output only has command results
 - **Package-specific levels**:
   - Scanners: `SCANNER_LOG_LEVEL` (default: INFO)
   - Generators: `GENERATOR_LOG_LEVEL` (default: INFO)
@@ -263,14 +298,18 @@ DocArchitect uses Logback for logging with the following defaults:
 ### Adjusting Log Levels
 
 ```bash
-# Set global log level to DEBUG
-docker run -e LOGBACK_LEVEL=DEBUG -v $(pwd):/workspace doc-architect scan
+# Debug logging for everything
+doc-architect --verbose scan
 
-# Enable DEBUG logging for scanners only
-docker run -e SCANNER_LOG_LEVEL=DEBUG -v $(pwd):/workspace doc-architect scan
+# Only errors
+doc-architect --quiet scan
+
+# Debug logging for scanners only
+docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/workspace" \
+  -e SCANNER_LOG_LEVEL=DEBUG ghcr.io/emilholmegaard/doc-architect:latest scan
 
 # Maven: Set log level for tests
-mvn test -Dlogback.level=DEBUG
+mvn test -DLOGBACK_LEVEL=DEBUG
 ```
 
 ### Custom Logback Configuration
@@ -278,11 +317,10 @@ mvn test -Dlogback.level=DEBUG
 For advanced logging needs, mount a custom `logback.xml`:
 
 ```bash
-docker run -v $(pwd)/logback.xml:/app/logback.xml \
-  -v $(pwd):/workspace \
-  doc-architect scan
+docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/workspace" \
+  -v "$(pwd)/logback.xml:/app/logback.xml:ro" ghcr.io/emilholmegaard/doc-architect:latest scan
 ```
 
 ## License
 
-MIT License - see [LICENSE](LICENSE)
+MIT License - see [LICENSE](https://github.com/emilholmegaard/doc-architect/blob/main/LICENSE)

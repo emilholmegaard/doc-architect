@@ -59,7 +59,7 @@ WORKDIR /app
 COPY --from=build /app/doc-architect-cli/target/doc-architect-cli-*.jar app.jar
 
 # Create necessary directories
-RUN mkdir -p /workspace /output && \
+RUN mkdir -p /workspace /output /app/plugins && \
     chown -R docarchitect:docarchitect /app /workspace /output
 
 # Switch to non-root user
@@ -72,6 +72,10 @@ VOLUME ["/workspace", "/output"]
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD java -version || exit 1
 
-# Entry point
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# Run in the mounted project, so "scan", "init" and "diff" work without a path
+WORKDIR /workspace
+
+# Entry point. /app comes first so a mounted /app/logback.xml overrides the built-in one,
+# and JARs mounted in /app/plugins can add scanners, generators and renderers.
+ENTRYPOINT ["java", "-cp", "/app:/app/app.jar:/app/plugins/*", "com.docarchitect.DocArchitectCLI"]
 CMD ["--help"]

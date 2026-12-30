@@ -32,8 +32,8 @@ doc-architect/
 ├── pom.xml                    # Parent Maven config
 ├── doc-architect-core/        # Core interfaces & scanners
 │   └── src/main/java/com/docarchitect/core/
-│       ├── scanner/           # Scanner SPI (19 implementations)
-│       ├── generator/         # Generator SPI (Mermaid, PlantUML, etc.)
+│       ├── scanner/           # Scanner SPI (48 implementations)
+│       ├── generator/         # Generator SPI (Mermaid, Markdown, Sokrates)
 │       ├── renderer/          # Output rendering (Markdown)
 │       └── model/             # Domain models (Component, Dependency, etc.)
 └── doc-architect-cli/         # CLI application (Picocli)
@@ -50,9 +50,9 @@ User runs: docker run doc-architect scan
                     ↓
         CLI loads docarchitect.yaml
                     ↓
-        Initialize/clone repositories
+        Resolve source directories
                     ↓
-    Run all enabled Scanners in parallel
+    Run all enabled Scanners in order
         (Maven, Spring, Kafka, Django, etc.)
                     ↓
         Scanners produce ScanResult objects
@@ -60,14 +60,14 @@ User runs: docker run doc-architect scan
     Merge results into ArchitectureModel
         (single intermediate representation)
                     ↓
-    Run Generators (Mermaid, PlantUML, etc.)
+    Run Generators (Mermaid, Markdown, etc.)
                     ↓
     Run Renderers (output Markdown + diagrams)
                     ↓
     Write docs/architecture/ directory
 ```
 
-### 2. The Scanner Ecosystem (19 Total)
+### 2. The Scanner Ecosystem (48 Total)
 
 Organized into 6 technology packages:
 
@@ -106,7 +106,7 @@ record MessageFlow(String topic, String consumer, String handler, String type)
 
 ### Prerequisites
 
-- **Java 21** (use `java -version` to verify)
+- **Java 25** (use `java -version` to verify)
 - **Maven 3.9+** (use `mvn -v`)
 - **Git**
 - **Docker** (for testing the Docker image)
@@ -132,7 +132,7 @@ mvn test
 ```bash
 # Check Java version
 java -version
-# Expected: openjdk version "21" or later
+# Expected: openjdk version "25" or later
 
 # Check Maven version
 mvn -v
@@ -140,7 +140,7 @@ mvn -v
 
 # Build and test
 mvn clean package
-# Expected: 232 tests passing, BUILD SUCCESS
+# Expected: all tests pass, BUILD SUCCESS
 ```
 
 ## Understanding the Code
@@ -173,7 +173,7 @@ public class SpringRestApiScanner implements Scanner {
 
 | Strategy | Scanners | Use Case |
 |----------|----------|----------|
-| **JavaParser AST** | Spring, JPA, Kafka (Java/Kotlin) | Precise source code analysis |
+| **JavaParser AST** | Spring, JPA, Kafka (Java) | Precise source code analysis |
 | **Jackson XML/JSON** | Maven, Gradle, NuGet, Avro | Configuration file parsing |
 | **Regex** | Python, Django, Flask, Express | Text pattern matching |
 
@@ -211,7 +211,7 @@ abstract class AbstractJacksonScanner<T> implements Scanner {
     // Common file reading, Jackson parsing, error handling
 }
 
-// For JavaParser AST parsing (Java/Kotlin)
+// For JavaParser AST parsing (Java)
 abstract class AbstractJavaParserScanner implements Scanner {
     // Common file reading, AST navigation, Java parsing
 }

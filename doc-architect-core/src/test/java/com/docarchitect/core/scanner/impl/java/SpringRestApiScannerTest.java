@@ -119,7 +119,7 @@ class SpringRestApiScannerTest extends ScannerTestBase {
         assertThat(result.apiEndpoints()).hasSize(1);
 
         ApiEndpoint endpoint = result.apiEndpoints().get(0);
-        assertThat(endpoint.path()).isEqualTo("/api/products/id");
+        assertThat(endpoint.path()).isEqualTo("/api/products/{id}");
         assertThat(endpoint.method()).isEqualTo("GET");
         assertThat(endpoint.requestSchema()).isEqualTo("PathVariable:id:Long");
     }
@@ -262,7 +262,7 @@ class SpringRestApiScannerTest extends ScannerTestBase {
 
         ApiEndpoint endpoint = result.apiEndpoints().get(0);
         assertThat(endpoint.method()).isEqualTo("PATCH");
-        assertThat(endpoint.path()).isEqualTo("/profile/id");
+        assertThat(endpoint.path()).isEqualTo("/profile/{id}");
         assertThat(endpoint.requestSchema()).isEqualTo("PathVariable:id:Long, RequestBody:patch:ProfilePatch");
     }
 
@@ -566,7 +566,8 @@ class SpringRestApiScannerTest extends ScannerTestBase {
             """);
 
         // When: Scanner is executed
-        ScanResult result = scanner.scan(context);
+        assertThat(scanner.scan(context).apiEndpoints()).as("test code is skipped by default").isEmpty();
+        ScanResult result = scanner.scan(createContextWithTestCode());
 
         // Then: Should detect the endpoint even in test directory
         assertThat(result.success()).isTrue();

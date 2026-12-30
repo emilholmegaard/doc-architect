@@ -19,7 +19,7 @@ DocArchitect is an automated architecture documentation generator that scans sou
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │                      DocArchitect CLI (Picocli)                     │
-│              (Commands: init, scan, diff, generate)                 │
+│              (init, validate, scan, generate, diff)                 │
 └──────────────────────────┬──────────────────────────────────────────┘
                            │
          ┌─────────────────┼─────────────────┐
@@ -38,8 +38,8 @@ DocArchitect is an automated architecture documentation generator that scans sou
          ┌───┴────┬────────────┐
          ▼        ▼            ▼
     ┌────────┐ ┌────────┐ ┌──────────┐
-    │Mermaid │ │PlantUML│ │D2/Custom │
-    │Generator│ │Generator│ │Generators│
+    │Mermaid │ │Markdown│ │ Sokrates │
+    │        │ │        │ │ + custom │
     └────────┘ └────────┘ └──────────┘
          │        │            │
          └────────┼────────────┘
@@ -55,7 +55,7 @@ DocArchitect is an automated architecture documentation generator that scans sou
 ### 1. CLI Layer (Picocli)
 
 - **Entry point** for all operations
-- **Commands**: `init`, `scan`, `diff`, `generate`
+- **Commands**: `init`, `validate`, `scan`, `generate`, `diff`, `list`
 - Handles parameter parsing and orchestration
 - Supports lightweight CI/CD mode for detecting changes
 
@@ -63,7 +63,7 @@ DocArchitect is an automated architecture documentation generator that scans sou
 
 - **Format**: YAML (`docarchitect.yaml`)
 - **Scope**: Project metadata, repository definitions, scanner selection, output preferences
-- **Features**: Single repo (mono-repo) or multi-repo support with optional URL cloning
+- **Features**: One or more source directories inside the project
 
 ### 3. Scanner Framework (SPI-based)
 
@@ -72,30 +72,30 @@ Plugin architecture using Java ServiceLoader for extensibility:
 #### Dependency Scanners
 
 - Maven (pom.xml), Gradle
-- npm/yarn, pip/poetry
+- npm, pip/Poetry
 - NuGet (.csproj), Go modules
-- Composer (PHP)
+- Composer (PHP), Bundler (Ruby)
 
 #### API Scanners
 
-- REST: Spring MVC, JAX-RS, FastAPI, Flask, ASP.NET Core, Express.js, Laravel, Symfony
+- REST: Spring MVC, JAX-RS, FastAPI, Flask, ASP.NET Core, Express.js, Laravel, Symfony, Rails, Go routers
 - GraphQL, gRPC/Protobuf
 
 #### Database Scanners
 
-- ORM/Schema: JPA/Hibernate, SQLAlchemy, Django ORM, Entity Framework, Mongoose
+- ORM/Schema: JPA/Hibernate, SQLAlchemy, Django ORM, Entity Framework, Eloquent, Doctrine, MongoDB (Java)
 - SQL migrations
 
 #### Messaging Scanners
 
-- Event Streaming: Kafka, RabbitMQ, Azure Service Bus
-- Schema Detection: Avro, AsyncAPI
+- Event Streaming: Kafka, Kafka Streams, RabbitMQ, Celery, Faust, Sidekiq
+- Schema Detection: Avro
 
 #### Structure Scanners
 
-- Module/service boundary detection
-- Layer analysis
-- Sokrates scope file generation
+- Spring components, Django apps, .NET projects
+- Dependencies between PHP classes
+- HTTP clients in Java
 
 ### 4. Intermediate Model (ArchitectureModel)
 
@@ -108,9 +108,8 @@ Plugin architecture using Java ServiceLoader for extensibility:
 Transforms the intermediate model into multiple formats:
 
 - **Mermaid**: Flowcharts, dependency graphs, ER diagrams, sequence diagrams
-- **PlantUML**: C4 diagrams, component diagrams
-- **D2/Structurizr DSL**: Advanced visualizations
-- **Markdown**: Documentation with embedded diagrams
+- **Markdown**: Catalogs of components, dependencies, APIs, entities and message flows
+- **Sokrates**: Scope file for code metrics
 
 ### 6. Output Management
 
@@ -119,12 +118,12 @@ Generates organized documentation structure:
 ```
 docs/architecture/
 ├── overview/           # C4 Context & Container diagrams
-├── components/         # Per-service documentation
+├── components/         # C4 component diagram & catalog
 ├── dependencies/       # Dependency graphs & matrices
 ├── api/               # REST, GraphQL, gRPC catalogs
 ├── data/              # ER diagrams & entity docs
 ├── messaging/         # Kafka, event flow diagrams
-└── integration/       # Sokrates scope, OpenAPI export
+└── integration/       # Sokrates scope
 ```
 
 ## Design Principles
@@ -137,7 +136,7 @@ docs/architecture/
 
 ### 2. **Multi-Language Support**
 
-- Support for 7+ languages/ecosystems (Java, Kotlin, Python, C#/.NET, Node.js, Go, PHP)
+- Support for 7 ecosystems (Java, Python, C#/.NET, JavaScript/TypeScript, Go, PHP, Ruby)
 - **Strategy**: Language-specific scanner implementations
 
 ### 3. **Multi-Diagram Format Support**
@@ -158,22 +157,22 @@ docs/architecture/
 ### 6. **Incremental Analysis**
 
 - **Diff command**: Detects breaking changes vs. baseline
-- **Use case**: Lightweight CI/CD checks without full re-scan
+- **Use case**: CI/CD checks that fail on breaking changes
 
 ## Data Flow
 
 ```
 1. CLI Parse Config (docarchitect.yaml)
    ↓
-2. Initialize/Clone Repositories
+2. Resolve Source Directories
    ↓
 3. Run Enabled Scanners
-   - Parallel execution where possible
+   - In priority order, so later scanners can use earlier results
    - Each scanner produces intermediate model contributions
    ↓
 4. Merge Scanner Results → ArchitectureModel
    ↓
-5. Execute Generators (Mermaid, PlantUML, etc.)
+5. Execute Generators (Mermaid, Markdown, Sokrates)
    ↓
 6. Render Output
    - Write Markdown files
@@ -202,5 +201,4 @@ docs/architecture/
 
 - **Sokrates**: Generated scope file for code metrics
 - **OpenAPI**: REST API export
-- **AsyncAPI**: Messaging schema export
 - **CI/CD**: Diff command for automated change detection

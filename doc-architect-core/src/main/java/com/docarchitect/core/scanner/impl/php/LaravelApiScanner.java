@@ -3,6 +3,7 @@ package com.docarchitect.core.scanner.impl.php;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -155,7 +156,7 @@ public class LaravelApiScanner extends AbstractRegexScanner {
         List<ApiEndpoint> apiEndpoints = new ArrayList<>();
 
         // First, scan route files specifically (both root and nested patterns)
-        List<Path> routeFiles = new ArrayList<>();
+        Set<Path> routeFiles = new LinkedHashSet<>();
         context.findFiles(PATTERN_ROUTES_ROOT).forEach(routeFiles::add);
         context.findFiles(PATTERN_ROUTES_NESTED).forEach(routeFiles::add);
 

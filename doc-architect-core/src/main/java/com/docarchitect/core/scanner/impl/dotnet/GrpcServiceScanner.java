@@ -3,6 +3,7 @@ package com.docarchitect.core.scanner.impl.dotnet;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -92,7 +93,7 @@ public class GrpcServiceScanner extends AbstractRegexScanner {
 
         List<ApiEndpoint> apiEndpoints = new ArrayList<>();
 
-        List<Path> csFiles = new ArrayList<>();
+        Set<Path> csFiles = new LinkedHashSet<>();
         context.findFiles(FILE_PATTERN_ROOT).forEach(csFiles::add);
         context.findFiles(FILE_PATTERN_NESTED).forEach(csFiles::add);
 

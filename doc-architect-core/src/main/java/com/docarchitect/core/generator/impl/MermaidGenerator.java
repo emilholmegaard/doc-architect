@@ -96,6 +96,8 @@ public class MermaidGenerator implements DiagramGenerator {
     private static final String ID_SANITIZATION_PATTERN = "[^a-zA-Z0-9_]";
     private static final String TABLE_NAME_SANITIZATION_PATTERN = "[^a-zA-Z0-9_]";
 
+    private static final String EXTERNAL_ID_PREFIX = "external_";
+
     // Placeholder nodes for empty graphs
     private static final String NO_COMPONENTS_NODE = "  A[No components found]\n";
     private static final String NO_DEPENDENCIES_NODE = "  A[No dependencies found]\n";
@@ -179,7 +181,7 @@ public class MermaidGenerator implements DiagramGenerator {
         } else {
             List<Component> systems = filterSystemComponents(model, config);
             appendC4Components(sb, systems, "System");
-            appendC4Relationships(sb, model.relationships());
+            appendC4Relationships(sb, relationshipsBetween(systems, model.relationships()));
         }
 
         appendDiagramFooter(sb);
@@ -215,6 +217,42 @@ public class MermaidGenerator implements DiagramGenerator {
                 .append(escape(desc)).append("\")\n");
         }
         sb.append(MARKDOWN_NEWLINE);
+    }
+
+    /**
+     * Keeps relationships where both ends are in the diagram. Mermaid can't render the others.
+     *
+     * @param components components in the diagram
+     * @param relationships all relationships
+     * @return relationships that can be rendered
+     */
+    private List<Relationship> relationshipsBetween(List<Component> components, List<Relationship> relationships) {
+        Set<String> ids = components.stream().map(Component::id).collect(Collectors.toSet());
+        return relationships.stream()
+            .filter(rel -> ids.contains(rel.sourceId()) && ids.contains(rel.targetId()))
+            .toList();
+    }
+
+    /**
+     * Appends external systems that send REST events to components in the diagram.
+     *
+     * @param sb the string builder
+     * @param model the architecture model
+     */
+    private void appendC4ExternalCallers(StringBuilder sb, ArchitectureModel model) {
+        Set<String> ids = model.components().stream().map(Component::id).collect(Collectors.toSet());
+        Set<String> addedNodes = new HashSet<>();
+        for (MessageFlow flow : model.messageFlows()) {
+            if (RestFlows.isRestEvent(flow) && ids.contains(flow.subscriberComponentId())) {
+                String caller = RestFlows.externalCallerName(flow);
+                String callerId = EXTERNAL_ID_PREFIX + sanitizeId(caller);
+                if (addedNodes.add(callerId)) {
+                    sb.append("  System_Ext(").append(callerId).append(", \"").append(escape(caller)).append("\")\n");
+                }
+                sb.append("  Rel(").append(callerId).append(", ").append(sanitizeId(flow.subscriberComponentId()))
+                    .append(", \"").append(escape(flow.topic())).append("\", \"HTTP\")\n");
+            }
+        }
     }
 
     /**
@@ -302,7 +340,8 @@ public class MermaidGenerator implements DiagramGenerator {
             appendC4PlaceholderWithTech(sb, "Container", "No components found");
         } else {
             appendC4ContainerComponents(sb, model.components());
-            appendC4Relationships(sb, model.relationships());
+            appendC4Relationships(sb, relationshipsBetween(model.components(), model.relationships()));
+            appendC4ExternalCallers(sb, model);
         }
 
         appendDiagramFooter(sb);
@@ -356,7 +395,7 @@ public class MermaidGenerator implements DiagramGenerator {
             appendC4PlaceholderWithTech(sb, "Component", "No components found");
         } else {
             appendC4ComponentDetails(sb, model.components());
-            appendC4ComponentRelationships(sb, model.relationships());
+            appendC4ComponentRelationships(sb, relationshipsBetween(model.components(), model.relationships()));
         }
 
         appendDiagramFooter(sb);
@@ -549,12 +588,24 @@ public class MermaidGenerator implements DiagramGenerator {
      */
     private void appendEntityFields(StringBuilder sb, List<DataEntity.Field> fields, String primaryKey) {
         for (DataEntity.Field field : fields) {
-            String dataType = field.dataType() != null ? field.dataType() : "string";
+            String dataType = sanitizeErWord(field.dataType() != null ? field.dataType() : "string");
             String pkMarker = isPrimaryKeyField(field.name(), primaryKey) ? " PK" : "";
             String comment = field.description() != null ? " \"" + escape(field.description()) + "\"" : "";
             sb.append("    ").append(dataType).append(" ")
-                .append(field.name()).append(pkMarker).append(comment).append("\n");
+                .append(sanitizeErWord(field.name())).append(pkMarker).append(comment).append("\n");
         }
+    }
+
+    /**
+     * Turns a type or field name into a single word, because Mermaid ER diagrams don't accept
+     * characters such as those in {@code List<String>}.
+     *
+     * @param word type or field name
+     * @return name with only letters, digits and underscores, starting with a letter or underscore
+     */
+    private String sanitizeErWord(String word) {
+        String result = word.replaceAll("[^a-zA-Z0-9]+", "_").replaceAll("(?<=.)_$", "");
+        return result.isEmpty() || Character.isDigit(result.charAt(0)) ? "_" + result : result;
     }
 
     /**
@@ -647,7 +698,15 @@ public class MermaidGenerator implements DiagramGenerator {
             appendMessageFlowEdges(sb, model.messageFlows());
         }
 
+        boolean hasRestFlows = model.messageFlows().stream().anyMatch(RestFlows::isRest);
+        if (hasRestFlows) {
+            sb.append("\n  classDef external fill:#cccccc,stroke:#666666,color:#000000\n");
+        }
         sb.append(CODE_BLOCK_END);
+        if (hasRestFlows) {
+            sb.append("\nSolid lines are asynchronous messages. Dashed lines are HTTP calls. ")
+                .append("Grey nodes are external systems.\n");
+        }
         return sb.toString();
     }
 
@@ -662,7 +721,26 @@ public class MermaidGenerator implements DiagramGenerator {
         for (MessageFlow flow : model.messageFlows()) {
             appendPublisherNode(sb, model, flow, addedNodes);
             appendSubscriberNode(sb, model, flow, addedNodes);
-            appendTopicNode(sb, flow, addedNodes);
+            if (RestFlows.isRestEvent(flow)) {
+                appendExternalCallerNode(sb, flow, addedNodes);
+            } else if (!RestFlows.isCrud(flow)) {
+                appendTopicNode(sb, flow, addedNodes);
+            }
+        }
+    }
+
+    /**
+     * Appends a node for the external system that calls a REST event endpoint.
+     *
+     * @param sb the string builder
+     * @param flow the message flow
+     * @param addedNodes set to track added nodes
+     */
+    private void appendExternalCallerNode(StringBuilder sb, MessageFlow flow, Set<String> addedNodes) {
+        String caller = RestFlows.externalCallerName(flow);
+        String callerId = EXTERNAL_ID_PREFIX + sanitizeId(caller);
+        if (flow.publisherComponentId() == null && addedNodes.add(callerId)) {
+            sb.append("  ").append(callerId).append("([\"").append(escape(caller)).append("\"]):::external\n");
         }
     }
 
@@ -727,6 +805,16 @@ public class MermaidGenerator implements DiagramGenerator {
      */
     private void appendMessageFlowEdges(StringBuilder sb, List<MessageFlow> flows) {
         for (MessageFlow flow : flows) {
+            if (RestFlows.isRest(flow)) {
+                String source = flow.publisherComponentId() != null
+                    ? sanitizeId(flow.publisherComponentId())
+                    : EXTERNAL_ID_PREFIX + sanitizeId(RestFlows.externalCallerName(flow));
+                String label = (RestFlows.isCrud(flow) ? "CRUD: " : "REST event: ") + flow.topic();
+                sb.append("  ").append(source).append(" -.->|\"").append(escape(label)).append("\"| ")
+                    .append(sanitizeId(flow.subscriberComponentId())).append("\n");
+                continue;
+            }
+
             String topicId = sanitizeId(flow.topic());
 
             if (flow.publisherComponentId() != null) {
