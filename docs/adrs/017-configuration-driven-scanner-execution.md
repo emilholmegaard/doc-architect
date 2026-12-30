@@ -181,6 +181,12 @@ private void validateScannerConfig(List<Scanner> scanners, ProjectConfig config)
 - **Test Coverage** - Added 21 comprehensive unit tests for config loading
 - **Documentation** - Requires updating config examples and documentation
 
+## Update 2026-12-30
+
+[Pull request #287](https://github.com/emilholmegaard/doc-architect/pull/287) changed two points. A configuration file that
+can't be read, or a missing file given with `--config`, now stops the scan instead of falling back to the defaults. The
+command `validate` reports unknown settings and IDs. An unknown scanner ID still only gives a warning during a scan.
+
 ## Alternatives Considered
 
 ### Alternative 1: Auto-correct Scanner IDs
