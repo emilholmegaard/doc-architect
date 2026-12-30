@@ -34,7 +34,7 @@
         <logback.version>1.6.10</logback.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <javaparser.version>3.29.0</javaparser.version>
-        <jackson.version>2.18.13</jackson.version>
+        <jackson.version>2.23</jackson.version>
         <graphql-java.version>26.2</graphql-java.version>
         <avro.version>1.12.2</avro.version>
         <protobuf.version>4.37.1</protobuf.version>
