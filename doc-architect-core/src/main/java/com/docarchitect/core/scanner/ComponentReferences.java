@@ -94,7 +94,7 @@ public final class ComponentReferences {
      */
     public MessageFlow link(MessageFlow flow) {
         return new MessageFlow(resolve(flow.publisherComponentId()), resolve(flow.subscriberComponentId()),
-            flow.topic(), flow.messageType(), flow.schema(), flow.broker());
+            flow.topic(), flow.messageType(), flow.schema(), flow.broker(), flow.publishedIn(), flow.subscribedIn());
     }
 
     /**

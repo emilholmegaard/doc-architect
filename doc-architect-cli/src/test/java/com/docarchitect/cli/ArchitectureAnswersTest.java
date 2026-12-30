@@ -78,7 +78,7 @@ class ArchitectureAnswersTest {
         assertThat(answers.entities("", 10))
             .contains("- orders in order-service, key: id, fields: id BIGINT, note TEXT?");
         assertThat(answers.messageFlows(null, 10))
-            .contains("- order-service → order-created → unknown subscriber, broker: kafka, message: OrderCreated");
+            .contains("- order-created (kafka), message: OrderCreated, sent by: order-service, NO RECEIVER FOUND");
     }
 
     @Test

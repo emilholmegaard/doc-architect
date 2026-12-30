@@ -257,6 +257,7 @@ public record ProjectConfig(
      * @param layout "hierarchical" (default) or "flat"
      * @param json export of the architecture model as JSON (default: enabled)
      * @param openapi export of REST endpoints as OpenAPI (default: disabled)
+     * @param asyncapi export of the messages of each service as AsyncAPI, where the path is a directory (default: disabled)
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record OutputConfig(
@@ -264,7 +265,8 @@ public record ProjectConfig(
         @JsonProperty("generateIndex") Boolean generateIndex,
         @JsonProperty("layout") String layout,
         @JsonProperty("json") ExportConfig json,
-        @JsonProperty("openapi") OpenApiConfig openapi
+        @JsonProperty("openapi") OpenApiConfig openapi,
+        @JsonProperty("asyncapi") ExportConfig asyncapi
     ) {
         /**
          * Creates an output configuration with default layout and exports.
@@ -273,7 +275,7 @@ public record ProjectConfig(
          * @param generateIndex whether to generate index.md
          */
         public OutputConfig(String directory, Boolean generateIndex) {
-            this(directory, generateIndex, null, null, null);
+            this(directory, generateIndex, null, null, null, null);
         }
     }
 

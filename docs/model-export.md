@@ -26,11 +26,13 @@ Fields without a value are left out.
 | `dependencies` | `sourceComponentId`, `groupId`, `artifactId`, `version`, `scope`, `direct` |
 | `relationships` | `sourceId`, `targetId`, `type`, `description`, `technology` |
 | `apiEndpoints` | `componentId`, `type`, `path`, `method`, `description`, `requestSchema`, `responseSchema`, `authentication` |
-| `messageFlows` | `publisherComponentId`, `subscriberComponentId`, `topic`, `messageType`, `schema`, `broker` |
+| `messageFlows` | `publisherComponentId`, `subscriberComponentId`, `topic`, `messageType`, `schema`, `broker`, `publishedIn`, `subscribedIn`: the last two have a `service` and a `file` |
 | `dataEntities` | `componentId`, `name`, `type`, `fields`, `primaryKey`, `description` |
-| `apiSchemas` | `name`, `sourceFile`, `fields`, `values`: types that REST endpoints receive and return, and the types of their fields |
+| `apiSchemas` | `name`, `sourceFile`, `fields`, `values`: types that REST endpoints and messages carry, and the types of their fields |
 
 Component references hold the `id` of a component. If no scanner found that component, they hold the class or project name instead.
+
+A `topic` such as `${name}` is only known when the system runs. [Events Between Services](event-map.md) explains how flows are matched.
 
 A `broker` of `rest-event` or `restful-crud` marks a flow derived from REST endpoints.
 

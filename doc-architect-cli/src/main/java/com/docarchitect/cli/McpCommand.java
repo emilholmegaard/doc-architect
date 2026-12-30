@@ -126,7 +126,8 @@ public class McpCommand implements Callable<Integer> {
                 schema(Map.of("filter", FILTER, "limit", LIMIT)),
                 (answers, arguments) -> answers.entities(text(arguments, "filter"), limit(arguments))),
             modelTool("list_message_flows", "List message flows",
-                "Messages and events between components, such as Kafka topics and webhooks.",
+                "Events between services, such as Kafka topics, with the files that send and receive them. Shows events where "
+                    + "only one side was found. Also lists webhooks.",
                 schema(Map.of("filter", FILTER, "limit", LIMIT)),
                 (answers, arguments) -> answers.messageFlows(text(arguments, "filter"), limit(arguments))),
             tool("check_changes", "Check architecture changes",

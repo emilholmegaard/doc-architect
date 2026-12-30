@@ -1,6 +1,7 @@
 package com.docarchitect.cli;
 
 import com.docarchitect.core.config.ProjectConfig;
+import com.docarchitect.core.export.AsyncApiExporter;
 import com.docarchitect.core.export.ModelJson;
 import com.docarchitect.core.export.OpenApiExporter;
 import com.docarchitect.core.generator.DiagramGenerator;
@@ -98,6 +99,12 @@ final class DocumentationWriter {
             files.add(new GeneratedFile(path, OpenApiExporter.export(model,
                 new OpenApiExporter.Info(openApi.title(), openApi.version(), openApi.description()), asJson),
                 asJson ? "application/json" : "application/yaml"));
+        }
+        ProjectConfig.ExportConfig asyncApi = config.asyncapi();
+        if (asyncApi != null && Boolean.TRUE.equals(asyncApi.enabled())) {
+            String directory = Objects.requireNonNullElse(asyncApi.path(), "asyncapi").replaceAll("/+$", "");
+            AsyncApiExporter.export(model).forEach((service, document) ->
+                files.add(new GeneratedFile(directory + "/" + service + ".yaml", document, "application/yaml")));
         }
         ProjectConfig.ExportConfig json = config.json();
         if (json == null || !Boolean.FALSE.equals(json.enabled())) {

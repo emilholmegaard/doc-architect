@@ -3,7 +3,6 @@ package com.docarchitect.core.scanner.impl.java;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -18,21 +17,25 @@ import com.docarchitect.core.scanner.ScanStatistics;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
 import com.docarchitect.core.scanner.base.AbstractJavaParserScanner;
 import com.docarchitect.core.scanner.base.FallbackParsingStrategy;
+import com.docarchitect.core.scanner.base.JavaValues;
 import com.docarchitect.core.scanner.base.RegexPatterns;
 import com.docarchitect.core.util.Technologies;
+import com.docarchitect.core.util.TypeExpression;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
+import com.github.javaparser.ast.body.Parameter;
+import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.AnnotationExpr;
+import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
-import com.github.javaparser.ast.expr.NormalAnnotationExpr;
-import com.github.javaparser.ast.expr.SingleMemberAnnotationExpr;
+import com.github.javaparser.ast.expr.ObjectCreationExpr;
 
 /**
  * Scanner for Kafka message flows in Java source files.
  *
- * <p>Uses JavaParser to extract Kafka consumers (@KafkaListener) and producers
- * (@SendTo, KafkaTemplate.send()).
+ * <p>Finds the listeners and templates of Spring ({@code @KafkaListener}, {@code @SendTo}, {@code KafkaTemplate}), the
+ * clients and listeners of Micronaut ({@code @KafkaClient}, {@code @Topic}), and Kafka's own producers and consumers.
  *
  * @see MessageFlow
  * @since 1.0.0
@@ -47,6 +50,10 @@ public class KafkaScanner extends AbstractJavaParserScanner {
     
     private static final String KAFKA_LISTENER_ANNOTATION = "KafkaListener";
     private static final String SEND_TO_ANNOTATION = "SendTo";
+    private static final String TOPIC_ANNOTATION = "Topic";
+    private static final Set<String> NOT_PAYLOAD = Set.of("KafkaKey", "Header", "MessageHeader", "Headers", "KafkaPartition", "KafkaTimestamp");
+    private static final Pattern PRODUCER_TYPE = Pattern.compile("^(?:\\w+\\.)*(?:\\w*KafkaTemplate|KafkaOperations|KafkaProducer|Producer)\\b");
+    private static final Pattern CONSUMER_TYPE = Pattern.compile("^(?:\\w+\\.)*(?:KafkaConsumer|Consumer)\\b");
     private static final String KAFKA_TEMPLATE_METHOD = "send";
     private static final String KAFKA_TEMPLATE_IDENTIFIER = "kafkaTemplate";
     private static final String KAFKA_TEMPLATE_CLASS_IDENTIFIER = "KafkaTemplate";
@@ -54,13 +61,8 @@ public class KafkaScanner extends AbstractJavaParserScanner {
     private static final String TOPICS_PARAM_NAME = "topics";
     private static final String DEFAULT_MESSAGE_TYPE = "Object";
     private static final String DEFAULT_TOPIC = "unknown-topic";
-    private static final String QUOTE_REGEX = "\"";
     
-    private static final char ARRAY_START = '{';
-    private static final char ARRAY_END = '}';
-    private static final String ARRAY_DELIMITER = ",";
     private static final int FIRST_ARGUMENT_INDEX = 0;
-    private static final int MIN_ARGUMENTS_FOR_TOPIC = 1;
 
     // Regex patterns for fallback parsing (compiled once for performance)
     private static final Pattern LISTENER_PATTERN =
@@ -145,7 +147,8 @@ public class KafkaScanner extends AbstractJavaParserScanner {
 
             // Priority 2-5: Check for Kafka imports, annotations, and classes
             boolean hasApacheKafkaImport = content.contains("org.apache.kafka");
-            boolean hasSpringKafkaImport = content.contains("org.springframework.kafka");
+            boolean hasSpringKafkaImport = content.contains("org.springframework.kafka")
+                || content.contains("io.micronaut.configuration.kafka");
             boolean hasKafkaAnnotations =
                 content.contains("@KafkaListener") ||
                 content.contains("@EnableKafka") ||
@@ -193,6 +196,7 @@ public class KafkaScanner extends AbstractJavaParserScanner {
         }
 
         int skippedCount = 0;
+        JavaValues values = new JavaValues(context, javaFiles);
 
         for (Path javaFile : javaFiles) {
             if (!shouldScanFile(javaFile)) {
@@ -205,13 +209,13 @@ public class KafkaScanner extends AbstractJavaParserScanner {
             // Use three-tier parsing with fallback
             FileParseResult<MessageFlow> result = parseWithFallback(
                 javaFile,
-                cu -> extractMessageFlowsFromAST(cu),
+                cu -> extractMessageFlowsFromAST(cu, javaFile, values),
                 createFallbackStrategy(),
                 statsBuilder
             );
 
             if (result.isSuccess()) {
-                messageFlows.addAll(result.getData());
+                messageFlows.addAll(foundIn(context, javaFile, result.getData()));
             }
         }
 
@@ -236,27 +240,144 @@ public class KafkaScanner extends AbstractJavaParserScanner {
      * This is the Tier 1 (HIGH confidence) parsing strategy.
      *
      * @param cu the parsed CompilationUnit
+     * @param file the parsed file
+     * @param values resolver for topic names
      * @return list of discovered message flows
      */
-    private List<MessageFlow> extractMessageFlowsFromAST(CompilationUnit cu) {
+    private List<MessageFlow> extractMessageFlowsFromAST(CompilationUnit cu, Path file, JavaValues values) {
         List<MessageFlow> messageFlows = new ArrayList<>();
-
         cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
-            String className = classDecl.getNameAsString();
-            String packageName = cu.getPackageDeclaration()
-                .map(pd -> pd.getNameAsString())
-                .orElse("");
-
-            String fullyQualifiedName = packageName.isEmpty() ? className : packageName + "." + className;
-
+            String className = classDecl.getFullyQualifiedName().orElse(classDecl.getNameAsString());
+            Topics topics = new Topics(className, file, values, messageFlows);
+            extractClassListener(classDecl, topics);
+            extractMicronautFlows(classDecl, topics);
             classDecl.getMethods().forEach(method -> {
-                extractKafkaListenerFlows(method, fullyQualifiedName, messageFlows);
-                extractSendToFlows(method, fullyQualifiedName, messageFlows);
-                extractKafkaTemplateFlows(method, fullyQualifiedName, messageFlows);
+                method.getAnnotationByName(KAFKA_LISTENER_ANNOTATION).flatMap(KafkaScanner::topicsOf)
+                    .ifPresent(names -> topics.consume(names, payloadType(method)));
+                method.getAnnotationByName(SEND_TO_ANNOTATION).ifPresent(sendTo -> JavaValues.member(sendTo, "value")
+                    .ifPresentOrElse(name -> topics.publish(name, method.getType().asString()),
+                        () -> messageFlows.add(new MessageFlow(className, null, DEFAULT_TOPIC, method.getType().asString(), null, TECHNOLOGY))));
             });
+            classDecl.findAll(MethodCallExpr.class,
+                    call -> call.findAncestor(ClassOrInterfaceDeclaration.class).filter(classDecl::equals).isPresent())
+                .forEach(call -> extractClientCall(call, topics));
         });
-
         return messageFlows;
+    }
+
+    /** Collects the flows of one class. */
+    private record Topics(String className, Path file, JavaValues values, List<MessageFlow> flows) {
+
+        void consume(Expression names, String messageType) {
+            values.texts(names, file).forEach(topic ->
+                flows.add(new MessageFlow(null, className, topic, messageType, null, TECHNOLOGY)));
+        }
+
+        void publish(Expression names, String messageType) {
+            values.texts(names, file).forEach(topic ->
+                flows.add(new MessageFlow(className, null, topic, messageType, null, TECHNOLOGY)));
+        }
+    }
+
+    private static Optional<Expression> topicsOf(AnnotationExpr listener) {
+        return JavaValues.member(listener, TOPICS_PARAM_NAME, "topicPattern", "value");
+    }
+
+    /** Returns the type of the parameter with the message. Keys and headers have an annotation of their own. */
+    private static String payloadType(MethodDeclaration method) {
+        List<Parameter> parameters = method.getParameters().stream()
+            .filter(parameter -> parameter.getAnnotations().stream()
+                .noneMatch(annotation -> NOT_PAYLOAD.contains(annotation.getNameAsString())))
+            .toList();
+        return parameters.stream().filter(parameter -> parameter.isAnnotationPresent("Payload")
+                || parameter.isAnnotationPresent("MessageBody")).findFirst()
+            .or(() -> parameters.stream().findFirst())
+            .map(parameter -> parameter.getType().asString()).orElse(DEFAULT_MESSAGE_TYPE);
+    }
+
+    /** Handles a Spring listener class that has one handler method for each message type. */
+    private static void extractClassListener(ClassOrInterfaceDeclaration type, Topics topics) {
+        type.getAnnotationByName(KAFKA_LISTENER_ANNOTATION)
+            .flatMap(listener -> JavaValues.member(listener, TOPICS_PARAM_NAME, "topicPattern"))
+            .ifPresent(names -> type.getMethods().stream().filter(method -> method.isAnnotationPresent("KafkaHandler"))
+                .forEach(method -> topics.consume(names, payloadType(method))));
+    }
+
+    /** Handles Micronaut, where {@code @Topic} names the topic of a client or a listener. */
+    private static void extractMicronautFlows(ClassOrInterfaceDeclaration type, Topics topics) {
+        boolean isClient = type.isAnnotationPresent("KafkaClient");
+        if (!isClient && !type.isAnnotationPresent(KAFKA_LISTENER_ANNOTATION)) {
+            return;
+        }
+        Optional<Expression> shared = type.getAnnotationByName(TOPIC_ANNOTATION).flatMap(topic -> JavaValues.member(topic, "value"));
+        for (MethodDeclaration method : type.getMethods()) {
+            Optional<Expression> own = method.getAnnotationByName(TOPIC_ANNOTATION).flatMap(topic -> JavaValues.member(topic, "value"));
+            own.or(() -> isClient || !method.isPrivate() ? shared : Optional.empty()).ifPresent(names -> {
+                if (isClient) {
+                    topics.publish(names, payloadType(method));
+                } else {
+                    topics.consume(names, payloadType(method));
+                }
+            });
+        }
+    }
+
+    private static void extractClientCall(MethodCallExpr call, Topics topics) {
+        String method = call.getNameAsString();
+        if (call.getArguments().isEmpty() || call.getScope().isEmpty()
+            || !method.equals(KAFKA_TEMPLATE_METHOD) && !method.equals("subscribe")) {
+            return;
+        }
+        Expression scope = call.getScope().get();
+        String type = JavaValues.type(scope).orElse("");
+        Expression first = call.getArgument(FIRST_ARGUMENT_INDEX);
+        if (method.equals("subscribe")) {
+            if (CONSUMER_TYPE.matcher(type).find()) {
+                // The topics are in List.of(...), Arrays.asList(...) or a similar call
+                List<Expression> names = first.isMethodCallExpr() ? first.asMethodCallExpr().getArguments() : List.of(first);
+                names.forEach(name -> topics.consume(name, secondTypeArgument(type)));
+            }
+            return;
+        }
+        String scopeName = scope.toString();
+        boolean isKafka = type.isEmpty()
+            ? scopeName.contains(KAFKA_TEMPLATE_IDENTIFIER) || scopeName.contains(KAFKA_TEMPLATE_CLASS_IDENTIFIER)
+            : PRODUCER_TYPE.matcher(type).find();
+        if (!isKafka) {
+            return;
+        }
+        ObjectCreationExpr producerRecord = producerRecord(first);
+        if (producerRecord != null && !producerRecord.getArguments().isEmpty()) {
+            topics.publish(producerRecord.getArgument(0), messageType(producerRecord.getArguments(), type));
+        } else {
+            topics.publish(first, messageType(call.getArguments(), type));
+        }
+    }
+
+    private static ObjectCreationExpr producerRecord(Expression expression) {
+        Expression value = expression;
+        if (expression.isNameExpr()) {
+            value = JavaValues.variable(expression, expression.asNameExpr().getNameAsString())
+                .filter(VariableDeclarator.class::isInstance).flatMap(node -> ((VariableDeclarator) node).getInitializer())
+                .orElse(expression);
+        }
+        return value.isObjectCreationExpr() && value.asObjectCreationExpr().getType().getNameAsString().equals("ProducerRecord")
+            ? value.asObjectCreationExpr() : null;
+    }
+
+    /** The message is the last argument. If its type isn't declared in the file, the client's type can say it. */
+    private static String messageType(List<Expression> arguments, String clientType) {
+        return arguments.size() < 2 ? DEFAULT_MESSAGE_TYPE
+            : JavaValues.type(arguments.getLast()).orElseGet(() -> secondTypeArgument(clientType));
+    }
+
+    private static String secondTypeArgument(String type) {
+        TypeExpression expression = TypeExpression.parse(type);
+        if (expression.arguments().size() != 2) {
+            return DEFAULT_MESSAGE_TYPE;
+        }
+        String name = expression.arguments().getLast().name();
+        return name.equals("?") ? DEFAULT_MESSAGE_TYPE : name;
     }
 
     /**
@@ -319,153 +440,5 @@ public class KafkaScanner extends AbstractJavaParserScanner {
             log.debug("Fallback parsing found {} message flows in {}", flows.size(), file.getFileName());
             return flows;
         };
-    }
-
-    /**
-     * @deprecated Use {@link #extractMessageFlowsFromAST(CompilationUnit)} instead
-     */
-    @Deprecated
-    private void parseKafkaFlows(Path javaFile, List<MessageFlow> messageFlows) throws IOException {
-        Optional<CompilationUnit> cuOpt = parseJavaFile(javaFile);
-        if (cuOpt.isEmpty()) {
-            return;
-        }
-
-        CompilationUnit cu = cuOpt.get();
-
-        cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
-            String className = classDecl.getNameAsString();
-            String packageName = cu.getPackageDeclaration()
-                .map(pd -> pd.getNameAsString())
-                .orElse("");
-
-            String fullyQualifiedName = packageName.isEmpty() ? className : packageName + "." + className;
-
-            classDecl.getMethods().forEach(method -> {
-                extractKafkaListenerFlows(method, fullyQualifiedName, messageFlows);
-                extractSendToFlows(method, fullyQualifiedName, messageFlows);
-                extractKafkaTemplateFlows(method, fullyQualifiedName, messageFlows);
-            });
-        });
-    }
-
-    private void extractKafkaListenerFlows(MethodDeclaration method, String className, List<MessageFlow> messageFlows) {
-        Optional<AnnotationExpr> kafkaListener = method.getAnnotations().stream()
-            .filter(ann -> KAFKA_LISTENER_ANNOTATION.equals(ann.getNameAsString()))
-            .findFirst();
-
-        if (kafkaListener.isEmpty()) {
-            return;
-        }
-
-        List<String> topics = extractTopicsFromAnnotation(kafkaListener.get());
-        String messageType = method.getParameters().isEmpty()
-            ? DEFAULT_MESSAGE_TYPE
-            : method.getParameters().get(0).getType().asString();
-
-        for (String topic : topics) {
-            MessageFlow flow = new MessageFlow(
-                null,
-                className,
-                topic,
-                messageType,
-                null,
-                TECHNOLOGY
-            );
-
-            messageFlows.add(flow);
-            log.debug("Found Kafka consumer: {} listening on topic: {}", className, topic);
-        }
-    }
-
-    private void extractSendToFlows(MethodDeclaration method, String className, List<MessageFlow> messageFlows) {
-        Optional<AnnotationExpr> sendTo = method.getAnnotations().stream()
-            .filter(ann -> SEND_TO_ANNOTATION.equals(ann.getNameAsString()))
-            .findFirst();
-
-        if (sendTo.isEmpty()) {
-            return;
-        }
-
-        String topic = extractTopicFromSendTo(sendTo.get());
-        String messageType = method.getType().asString();
-
-        MessageFlow flow = new MessageFlow(
-            className,
-            null,
-            topic,
-            messageType,
-            null,
-            TECHNOLOGY
-        );
-
-        messageFlows.add(flow);
-        log.debug("Found Kafka producer (@SendTo): {} sending to topic: {}", className, topic);
-    }
-
-    private void extractKafkaTemplateFlows(MethodDeclaration method, String className, List<MessageFlow> messageFlows) {
-        method.findAll(MethodCallExpr.class).forEach(call -> {
-            if (!KAFKA_TEMPLATE_METHOD.equals(call.getNameAsString())) {
-                return;
-            }
-
-            call.getScope().ifPresent(scope -> {
-                String scopeStr = scope.toString();
-                if (scopeStr.contains(KAFKA_TEMPLATE_IDENTIFIER) || scopeStr.contains(KAFKA_TEMPLATE_CLASS_IDENTIFIER)) {
-                    if (call.getArguments().size() >= MIN_ARGUMENTS_FOR_TOPIC) {
-                        String topic = call.getArguments().get(FIRST_ARGUMENT_INDEX).toString().replaceAll(QUOTE_REGEX, "");
-
-                        MessageFlow flow = new MessageFlow(
-                            className,
-                            null,
-                            topic,
-                            DEFAULT_MESSAGE_TYPE,
-                            null,
-                            TECHNOLOGY
-                        );
-
-                        messageFlows.add(flow);
-                        log.debug("Found Kafka producer (KafkaTemplate): {} sending to topic: {}", className, topic);
-                    }
-                }
-            });
-        });
-    }
-
-    private List<String> extractTopicsFromAnnotation(AnnotationExpr annotation) {
-        if (annotation instanceof SingleMemberAnnotationExpr single) {
-            String value = single.getMemberValue().toString();
-            return parseTopicsValue(value);
-        }
-
-        if (annotation instanceof NormalAnnotationExpr normal) {
-            return normal.getPairs().stream()
-                .filter(pair -> TOPICS_PARAM_NAME.equals(pair.getNameAsString()))
-                .findFirst()
-                .map(pair -> parseTopicsValue(pair.getValue().toString()))
-                .orElse(List.of());
-        }
-
-        return List.of();
-    }
-
-    private List<String> parseTopicsValue(String value) {
-        value = value.trim();
-        if (value.startsWith(String.valueOf(ARRAY_START)) && value.endsWith(String.valueOf(ARRAY_END))) {
-            return Arrays.stream(value.substring(1, value.length() - 1).split(ARRAY_DELIMITER))
-                .map(String::trim)
-                .map(s -> s.replaceAll(QUOTE_REGEX, ""))
-                .filter(s -> !s.isEmpty())
-                .toList();
-        } else {
-            return List.of(value.replaceAll(QUOTE_REGEX, ""));
-        }
-    }
-
-    private String extractTopicFromSendTo(AnnotationExpr annotation) {
-        if (annotation instanceof SingleMemberAnnotationExpr single) {
-            return single.getMemberValue().toString().replaceAll(QUOTE_REGEX, "");
-        }
-        return DEFAULT_TOPIC;
     }
 }

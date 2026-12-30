@@ -128,6 +128,8 @@ public class InitCommand implements Callable<Integer> {
                 enabled: true
               openapi:
                 enabled: false
+              asyncapi:
+                enabled: false
             """.formatted(projectName.replace("\\", "\\\\").replace("\"", "\\\""));
     }
 }

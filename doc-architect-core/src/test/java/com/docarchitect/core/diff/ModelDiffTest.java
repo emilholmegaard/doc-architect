@@ -210,4 +210,17 @@ class ModelDiffTest {
         assertThat(ModelDiff.compare(before, before)).isEmpty();
         assertThat(ModelDiff.compare(before, after)).allMatch(change -> change.severity() == Severity.BREAKING);
     }
+
+    @Test
+    void compare_withSeveralTypesOnOneTopic_ignoresTheirOrder() {
+        List<Field> fields = List.of(new Field("id", "Long", false, null));
+        MessageFlow created = new MessageFlow("a", null, "orders", "Created", null, "kafka");
+        MessageFlow closed = new MessageFlow("a", null, "orders", "Closed", null, "kafka");
+
+        assertThat(ModelDiff.compare(model("User", fields, "1", List.of(created, closed)),
+            model("User", fields, "1", List.of(closed, created)))).isEmpty();
+        assertThat(ModelDiff.compare(model("User", fields, "1", List.of(created, closed)),
+            model("User", fields, "1", List.of(created)))).singleElement()
+            .satisfies(change -> assertThat(change.toString()).contains("Closed, Created"));
+    }
 }

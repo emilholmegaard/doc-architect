@@ -12,6 +12,7 @@ import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.util.DependencyCycles;
 import com.docarchitect.core.util.EntityLookup;
+import com.docarchitect.core.util.EventMap;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,7 +39,6 @@ import java.util.stream.Stream;
  */
 public final class ModelDiff {
 
-    private static final Set<String> REST_BROKERS = Set.of("rest-event", "restful-crud");
     private static final Pattern MAJOR_VERSION = Pattern.compile("^[^\\d$]*(\\d+)");
 
     private final Map<String, String> names = new LinkedHashMap<>();
@@ -189,7 +189,7 @@ public final class ModelDiff {
     private void compareMessageFlows() {
         compare("Message flow", asynchronousFlows(baseline), asynchronousFlows(current),
             flow -> Severity.SIGNIFICANT, flow -> Severity.BREAKING,
-            flow -> flow.topic() + " " + flow.broker() + " " + flow.publisherComponentId() + " " + flow.subscriberComponentId(),
+            ModelDiff::key,
             flow -> flow.topic() + " (" + name(flow.publisherComponentId()) + " → "
                 + name(flow.subscriberComponentId()) + ")",
             (before, after) -> describe(
@@ -245,7 +245,21 @@ public final class ModelDiff {
 
     /** Leaves out flows derived from REST endpoints, because the endpoints are compared themselves. */
     private static List<MessageFlow> asynchronousFlows(ArchitectureModel model) {
-        return model.messageFlows().stream().filter(flow -> !REST_BROKERS.contains(String.valueOf(flow.broker()))).toList();
+        // A component can exchange several types over one topic. Together they are one flow, whatever their order is
+        Map<String, List<MessageFlow>> flows = model.messageFlows().stream()
+            .filter(EventMap::isAsynchronous)
+            .collect(Collectors.groupingBy(ModelDiff::key, TreeMap::new, Collectors.toList()));
+        return flows.values().stream().map(same -> {
+            MessageFlow flow = same.getFirst();
+            String types = same.stream().map(MessageFlow::messageType).filter(Objects::nonNull).distinct().sorted()
+                .collect(Collectors.joining(", "));
+            return new MessageFlow(flow.publisherComponentId(), flow.subscriberComponentId(), flow.topic(),
+                types.isEmpty() ? null : types, flow.schema(), flow.broker());
+        }).toList();
+    }
+
+    private static String key(MessageFlow flow) {
+        return flow.topic() + " " + flow.broker() + " " + flow.publisherComponentId() + " " + flow.subscriberComponentId();
     }
 
     private record Detail(String text, Severity severity) {}

@@ -15,7 +15,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * Converts source code types to OpenAPI schemas and collects the named ones for {@code components/schemas}.
+ * Converts source code types to OpenAPI or AsyncAPI schemas and collects the named ones for {@code components/schemas}.
  */
 final class OpenApiSchemas {
 
@@ -43,11 +43,23 @@ final class OpenApiSchemas {
         simple("boolean", null, "boolean", "Boolean", "bool");
     }
 
+    private final boolean isJsonSchema;
     private final ApiSchemaLookup lookup;
     private final Map<ApiSchema, String> names = new HashMap<>();
     private final Map<String, Object> components = new TreeMap<>();
 
     OpenApiSchemas(List<ApiSchema> schemas) {
+        this(schemas, false);
+    }
+
+    /**
+     * Creates a converter.
+     *
+     * @param schemas types of the project
+     * @param isJsonSchema whether to write plain JSON Schema, where a nullable type is a choice between two types
+     */
+    OpenApiSchemas(List<ApiSchema> schemas, boolean isJsonSchema) {
+        this.isJsonSchema = isJsonSchema;
         lookup = new ApiSchemaLookup(schemas);
         Map<String, List<ApiSchema>> byName = new TreeMap<>();
         schemas.forEach(schema -> byName.computeIfAbsent(schema.name(), key -> new ArrayList<>()).add(schema));
@@ -115,6 +127,9 @@ final class OpenApiSchemas {
         Map<String, Object> schema = convertNonNull(type, fromFile);
         if (!type.nullable() || schema.isEmpty()) {
             return schema;
+        }
+        if (isJsonSchema) {
+            return Map.of("oneOf", List.of(schema, Map.of("type", "null")));
         }
         Map<String, Object> nullable = new LinkedHashMap<>();
         if (schema.containsKey("$ref")) {

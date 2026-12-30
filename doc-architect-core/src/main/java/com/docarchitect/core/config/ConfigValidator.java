@@ -35,8 +35,9 @@ public final class ConfigValidator {
         Map.entry("generators.markdown.externalNodes", Set.of("enabled", "defaultName", "nameFromPath")),
         Map.entry("generators.markdown.restEventFlows", Set.of("enabled")),
         Map.entry("generators.markdown.crudPatterns", Set.of("enabled", "showSelfLoops")),
-        Map.entry("output", Set.of("directory", "generateIndex", "layout", "json", "openapi")),
+        Map.entry("output", Set.of("directory", "generateIndex", "layout", "json", "openapi", "asyncapi")),
         Map.entry("output.json", Set.of("enabled", "path")),
+        Map.entry("output.asyncapi", Set.of("enabled", "path")),
         Map.entry("output.openapi", Set.of("enabled", "path", "title", "version", "description"))
     );
     private static final Set<String> SWITCHES = Set.of("enabled", "nameFromPath", "includeHttpMethod", "showSelfLoops");

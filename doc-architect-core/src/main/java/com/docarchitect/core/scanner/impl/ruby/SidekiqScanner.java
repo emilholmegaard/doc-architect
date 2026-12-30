@@ -3,6 +3,7 @@ package com.docarchitect.core.scanner.impl.ruby;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
 import com.docarchitect.core.util.Technologies;
 
@@ -180,7 +181,7 @@ public class SidekiqScanner extends AbstractRegexScanner {
         Map<String, WorkerDefinition> workerDefinitions = new HashMap<>();
         for (Path rubyFile : rubyFiles) {
             try {
-                collectWorkerDefinitions(rubyFile, workerDefinitions);
+                collectWorkerDefinitions(context, rubyFile, workerDefinitions);
             } catch (Exception e) {
                 log.warn("Failed to parse Ruby file for worker definitions: {} - {}", rubyFile, e.getMessage());
             }
@@ -189,7 +190,7 @@ public class SidekiqScanner extends AbstractRegexScanner {
         // Second pass: find job invocations and create message flows
         for (Path rubyFile : rubyFiles) {
             try {
-                findJobInvocations(rubyFile, workerDefinitions, messageFlows);
+                findJobInvocations(context, rubyFile, workerDefinitions, messageFlows);
             } catch (Exception e) {
                 log.warn("Failed to parse Ruby file for job invocations: {} - {}", rubyFile, e.getMessage());
             }
@@ -211,7 +212,8 @@ public class SidekiqScanner extends AbstractRegexScanner {
     /**
      * Collects all worker definitions from a Ruby file.
      */
-    private void collectWorkerDefinitions(Path file, Map<String, WorkerDefinition> workerDefinitions) throws IOException {
+    private void collectWorkerDefinitions(
+            ScanContext context, Path file, Map<String, WorkerDefinition> workerDefinitions) throws IOException {
         List<String> lines = readFileLines(file);
         String componentId = extractModuleName(file);
 
@@ -273,7 +275,8 @@ public class SidekiqScanner extends AbstractRegexScanner {
                     WorkerDefinition workerDef = new WorkerDefinition(
                         fullyQualifiedName,
                         componentId,
-                        queueName != null ? queueName : DEFAULT_QUEUE
+                        queueName != null ? queueName : DEFAULT_QUEUE,
+                    AbstractPackageDependencyScanner.relativePath(context, file)
                     );
 
                     workerDefinitions.put(fullyQualifiedName, workerDef);
@@ -293,6 +296,7 @@ public class SidekiqScanner extends AbstractRegexScanner {
      * Finds job invocations and creates message flows.
      */
     private void findJobInvocations(
+            ScanContext context,
             Path file,
             Map<String, WorkerDefinition> workerDefinitions,
             List<MessageFlow> messageFlows) throws IOException {
@@ -321,7 +325,9 @@ public class SidekiqScanner extends AbstractRegexScanner {
                     MESSAGE_TYPE_SIDEKIQ
                 );
 
-                messageFlows.add(messageFlow);
+                messageFlows.add(messageFlow.withOrigins(
+                    new MessageFlow.Origin(null, AbstractPackageDependencyScanner.relativePath(context, file)),
+                    new MessageFlow.Origin(null, workerDef.file)));
                 log.debug("Found Sidekiq invocation: {} -> {} (queue: {})",
                     producerComponentId, workerDef.workerClassName, workerDef.queueName);
             }
@@ -344,11 +350,13 @@ public class SidekiqScanner extends AbstractRegexScanner {
         final String workerClassName;
         final String componentId;
         final String queueName;
+        final String file;
 
-        WorkerDefinition(String workerClassName, String componentId, String queueName) {
+        WorkerDefinition(String workerClassName, String componentId, String queueName, String file) {
             this.workerClassName = workerClassName;
             this.componentId = componentId;
             this.queueName = queueName;
+            this.file = file;
         }
     }
 }

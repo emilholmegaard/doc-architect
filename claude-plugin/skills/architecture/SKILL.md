@@ -11,7 +11,7 @@ The `doc-architect` MCP server scans the source code of the project and answers 
 
 1. Use `architecture_overview` to see the components and how they depend on each other.
 2. Use `find_dependencies` for each component, package or library you will change, rename or remove. "Used by" shows what can break.
-3. Use `list_endpoints`, `list_entities` or `list_message_flows` with a `filter` if the change touches an API, a database or messages.
+3. Use `list_endpoints`, `list_entities` or `list_message_flows` with a `filter` if the change touches an API, a database or messages. Before you rename a topic or change a message, check who else sends or receives it.
 
 Follow the structure that is there. If the task needs a new dependency between components, a new external library, or a change that breaks an API or a database model, say so before you make it.
 

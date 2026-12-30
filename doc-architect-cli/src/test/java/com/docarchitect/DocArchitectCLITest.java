@@ -259,4 +259,47 @@ class DocArchitectCLITest {
         assertThat(DocArchitectCLI.execute("list", "scanners")).isZero();
         assertThat(out.toString(StandardCharsets.UTF_8)).contains("maven-dependencies");
     }
+
+    @Test
+    void scan_withSeveralRepositories_connectsTheirEvents() throws IOException {
+        String build = """
+            <project><groupId>shop</groupId><artifactId>%s</artifactId><version>1</version><dependencies><dependency>
+            <groupId>org.springframework.kafka</groupId><artifactId>spring-kafka</artifactId><version>4.0</version>
+            </dependency></dependencies></project>
+            """;
+        write("orders/pom.xml", build.formatted("orders"));
+        write("orders/src/main/java/orders/Checkout.java", """
+            package orders;
+            class Checkout {
+                private KafkaTemplate<String, Paid> template;
+                void pay(Paid paid) { template.send("paid", paid); }
+            }
+            """);
+        write("orders/src/main/java/orders/Paid.java", "package orders; record Paid(int orderId, String note) {}");
+        write("mail/pom.xml", build.formatted("mail"));
+        write("mail/src/main/java/mail/Mailer.java", """
+            package mail;
+            class Mailer {
+                @KafkaListener(topics = "paid") void on(Paid paid) {}
+                @KafkaListener(topics = "payd") void typo(Paid paid) {}
+            }
+            """);
+        write("docarchitect.yaml", """
+            repositories: [{name: orders, path: orders}, {name: mail, path: mail}]
+            output: {asyncapi: {enabled: true}}
+            """);
+
+        assertThat(DocArchitectCLI.execute("validate", project.resolve("docarchitect.yaml").toString())).isZero();
+        assertThat(DocArchitectCLI.execute("scan", project.toString())).isZero();
+
+        assertThat(output("messaging/message-catalog.md")).contains("| paid | kafka | Paid | orders (Checkout) | mail (Mailer) |",
+            "### No Sender Found", "| payd |");
+        assertThat(output("messaging/message-flow.md")).contains("## Events Between Services");
+        JsonNode api = new com.fasterxml.jackson.dataformat.yaml.YAMLMapper().readTree(output("asyncapi/orders.yaml"));
+        assertThat(api.at("/operations/send-paid/action").asText()).isEqualTo("send");
+        assertThat(api.at("/channels/paid/address").asText()).isEqualTo("paid");
+        assertThat(api.at("/components/schemas/Paid/properties/orderId/type").asText()).isEqualTo("integer");
+        assertThat(output("asyncapi/mail.yaml")).contains("receive-paid", "receive-payd").doesNotContain("send-");
+        assertThat(output("model.json")).contains("\"service\" : \"orders\"", "orders/src/main/java/orders/Checkout.java");
+    }
 }

@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,10 +18,12 @@ import com.docarchitect.core.scanner.ScanStatistics;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
 import com.docarchitect.core.scanner.base.AbstractJavaParserScanner;
 import com.docarchitect.core.scanner.base.FallbackParsingStrategy;
+import com.docarchitect.core.scanner.base.JavaValues;
 import com.docarchitect.core.scanner.base.RegexPatterns;
 import com.docarchitect.core.util.Technologies;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
+import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 
 /**
@@ -94,7 +97,6 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
 
     private static final String DEFAULT_MESSAGE_TYPE = "KStream<?,?>";
     private static final String KTABLE_TYPE = "KTable<?,?>";
-    private static final String QUOTE_REGEX = "\"";
 
     private static final int FIRST_ARGUMENT_INDEX = 0;
     private static final int MIN_ARGUMENTS_FOR_TOPIC = 1;
@@ -232,6 +234,7 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
         }
 
         int skippedCount = 0;
+        JavaValues values = new JavaValues(context, javaFiles);
 
         for (Path javaFile : javaFiles) {
             if (!shouldScanFile(javaFile)) {
@@ -244,13 +247,13 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
             // Use three-tier parsing with fallback
             FileParseResult<MessageFlow> result = parseWithFallback(
                 javaFile,
-                cu -> extractMessageFlowsFromAST(cu),
+                cu -> extractMessageFlowsFromAST(cu, javaFile, values),
                 createFallbackStrategy(),
                 statsBuilder
             );
 
             if (result.isSuccess()) {
-                messageFlows.addAll(result.getData());
+                messageFlows.addAll(foundIn(context, javaFile, result.getData()));
             }
         }
 
@@ -275,9 +278,11 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
      * This is the Tier 1 (HIGH confidence) parsing strategy.
      *
      * @param cu the parsed CompilationUnit
+     * @param file the parsed file
+     * @param values resolver for topic names
      * @return list of discovered message flows
      */
-    private List<MessageFlow> extractMessageFlowsFromAST(CompilationUnit cu) {
+    private List<MessageFlow> extractMessageFlowsFromAST(CompilationUnit cu, Path file, JavaValues values) {
         List<MessageFlow> messageFlows = new ArrayList<>();
 
         cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
@@ -290,8 +295,8 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
 
             // Find all method call expressions in this class
             classDecl.findAll(MethodCallExpr.class).forEach(methodCall -> {
-                extractStreamSourceFlows(methodCall, fullyQualifiedName, messageFlows);
-                extractStreamSinkFlows(methodCall, fullyQualifiedName, messageFlows);
+                extractStreamSourceFlows(methodCall, fullyQualifiedName, topic -> values.text(topic, file), messageFlows);
+                extractStreamSinkFlows(methodCall, fullyQualifiedName, topic -> values.text(topic, file), messageFlows);
             });
         });
 
@@ -371,7 +376,9 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
      * Extracts stream source flows (stream, table, globalTable) from method calls.
      * These are consumers that read from Kafka topics.
      */
-    private void extractStreamSourceFlows(MethodCallExpr methodCall, String className, List<MessageFlow> messageFlows) {
+    private void extractStreamSourceFlows(
+        MethodCallExpr methodCall, String className, Function<Expression, String> names, List<MessageFlow> messageFlows
+    ) {
         String methodName = methodCall.getNameAsString();
 
         if (!METHOD_STREAM.equals(methodName) &&
@@ -387,8 +394,7 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
 
         // Extract topic name from first argument
         if (methodCall.getArguments().size() >= MIN_ARGUMENTS_FOR_TOPIC) {
-            String topicArg = methodCall.getArguments().get(FIRST_ARGUMENT_INDEX).toString();
-            String topic = topicArg.replaceAll(QUOTE_REGEX, "");
+            String topic = names.apply(methodCall.getArguments().get(FIRST_ARGUMENT_INDEX));
 
             String messageType = METHOD_TABLE.equals(methodName) || METHOD_GLOBAL_TABLE.equals(methodName)
                 ? KTABLE_TYPE
@@ -412,7 +418,9 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
      * Extracts stream sink flows (to, through) from method calls.
      * These are producers that write to Kafka topics.
      */
-    private void extractStreamSinkFlows(MethodCallExpr methodCall, String className, List<MessageFlow> messageFlows) {
+    private void extractStreamSinkFlows(
+        MethodCallExpr methodCall, String className, Function<Expression, String> names, List<MessageFlow> messageFlows
+    ) {
         String methodName = methodCall.getNameAsString();
 
         if (!METHOD_TO.equals(methodName) && !METHOD_THROUGH.equals(methodName)) {
@@ -421,8 +429,7 @@ public class KafkaStreamsScanner extends AbstractJavaParserScanner {
 
         // Extract topic name from first argument
         if (methodCall.getArguments().size() >= MIN_ARGUMENTS_FOR_TOPIC) {
-            String topicArg = methodCall.getArguments().get(FIRST_ARGUMENT_INDEX).toString();
-            String topic = topicArg.replaceAll(QUOTE_REGEX, "");
+            String topic = names.apply(methodCall.getArguments().get(FIRST_ARGUMENT_INDEX));
 
             // For .to(), add producer flow
             MessageFlow producerFlow = new MessageFlow(
