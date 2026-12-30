@@ -27,6 +27,7 @@ import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.RelationshipType;
 
 /**
  * Generates Mermaid diagram definitions from architecture models.
@@ -130,6 +131,7 @@ public class MermaidGenerator implements DiagramGenerator {
             DiagramType.C4_CONTAINER,
             DiagramType.C4_COMPONENT,
             DiagramType.DEPENDENCY_GRAPH,
+            DiagramType.PACKAGE_DEPENDENCIES,
             DiagramType.ER_DIAGRAM,
             DiagramType.MESSAGE_FLOW,
             DiagramType.SEQUENCE
@@ -153,6 +155,7 @@ public class MermaidGenerator implements DiagramGenerator {
             case C4_CONTAINER -> generateC4Container(model, config);
             case C4_COMPONENT -> generateC4Component(model, config);
             case DEPENDENCY_GRAPH -> generateDependencyGraph(model, config);
+            case PACKAGE_DEPENDENCIES -> PackageDiagram.create(model);
             case ER_DIAGRAM -> generateErDiagram(model, config);
             case MESSAGE_FLOW -> generateMessageFlow(model, config);
             case SEQUENCE -> generateSequenceDiagram(model, config);
@@ -465,6 +468,7 @@ public class MermaidGenerator implements DiagramGenerator {
             appendDependencyEdges(sb, model.dependencies(), addedNodes);
             EntityLookup entities = new EntityLookup(model.dataEntities());
             appendComponentRelationshipEdges(sb, model.relationships().stream()
+                .filter(relationship -> relationship.type() != RelationshipType.IMPORTS)
                 .filter(relationship -> !entities.connectsEntities(relationship)).toList());
         }
 

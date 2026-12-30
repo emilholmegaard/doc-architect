@@ -28,6 +28,21 @@ scanners:
 
 Directories that never hold a project's own code, such as `node_modules`, `target`, `venv` and `.git`, are always skipped.
 
+## Package dependencies
+
+Five scanners read the imports in Java, Python, C#, Go and JavaScript/TypeScript, and report which packages use each other.
+Libraries are left out. The result is in `dependencies/package-dependencies.md`, with circular dependencies at the top.
+
+| Language | What counts as a package |
+|----------|--------------------------|
+| Java, C# | The package or namespace |
+| Go | The directory |
+| Python | The directory. Files in the source root and in top-level packages count on their own, such as `app/models` |
+| JavaScript, TypeScript | The directory. Files directly in `src` or the project count on their own. Path aliases come from `tsconfig.json` |
+
+Packages are named `module:package`, for example `backend:app/core`, where the module is the directory of the build file (in .NET, the project name).
+[ADR-021](adrs/021-package-level-dependencies.md) explains the choices.
+
 ## Settings
 
 Put settings for one scanner under its ID in `scanners.config`.
@@ -48,6 +63,7 @@ Group: `java`
 |----|---------|----------|
 | `maven-dependencies` | Maven Dependency Scanner | 10 |
 | `gradle-dependencies` | Gradle Dependency Scanner | 10 |
+| `java-package-dependencies` | Java Package Dependency Scanner | 80 |
 | `spring-components` | Spring Component Scanner | 15 |
 | `spring-rest-api` | Spring REST API Scanner | 50 |
 | `jaxrs-api` | JAX-RS API Scanner | 50 |
@@ -66,6 +82,7 @@ Group: `python`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `pip-poetry-dependencies` | Pip/Poetry Dependency Scanner | 10 |
+| `python-package-dependencies` | Python Package Dependency Scanner | 80 |
 | `django-apps` | Django App Scanner | 15 |
 | `django-orm` | Django ORM Scanner | 61 |
 | `fastapi-rest` | FastAPI REST Scanner | 50 |
@@ -81,6 +98,7 @@ Group: `dotnet`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `nuget-dependencies` | NuGet Dependency Scanner | 15 |
+| `dotnet-namespace-dependencies` | .NET Namespace Dependency Scanner | 80 |
 | `dotnet-solution` | .NET Solution Scanner | 12 |
 | `aspnetcore-rest` | ASP.NET Core API Scanner | 50 |
 | `entity-framework` | Entity Framework Scanner | 60 |
@@ -95,6 +113,7 @@ Group: `go`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `go-modules` | Go Module Scanner | 10 |
+| `go-package-dependencies` | Go Package Dependency Scanner | 80 |
 | `go-http-router` | Go HTTP Router Scanner | 50 |
 | `go-struct` | Go Struct Scanner | 60 |
 | `grpc-service-go` | gRPC Service Implementation Scanner (Go) | 55 |
@@ -130,6 +149,7 @@ Group: `javascript`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `npm-dependencies` | npm Dependency Scanner | 10 |
+| `javascript-package-dependencies` | JavaScript/TypeScript Package Dependency Scanner | 80 |
 | `express-api` | Express.js API Scanner | 50 |
 
 ### Messaging

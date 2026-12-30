@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -223,7 +224,7 @@ class MermaidGeneratorTest {
 
     @Test
     void generate_withEntityRelationships_drawsThemOnlyInErDiagram() {
-        List<DataEntity> entities = java.util.stream.Stream.of("User", "Order", "Tag", "Profile")
+        List<DataEntity> entities = Stream.of("User", "Order", "Tag", "Profile")
             .map(name -> new DataEntity("shop." + name, name, "table",
                 List.of(new DataEntity.Field("user_id", "int", false, null)), null, null)).toList();
         ArchitectureModel model = new ArchitectureModel("Shop", "1.0", List.of(), List.of(
@@ -241,6 +242,41 @@ class MermaidGeneratorTest {
             .contains("USER ||--o{ TAG : \"has\"").doesNotContain("ORDER }o--|| USER");
         assertThat(generator.generate(model, DiagramType.DEPENDENCY_GRAPH, config).content())
             .contains("web -.-> core").doesNotContain("Profile");
+    }
+
+    private String packageDiagram(Stream<String> dependencies) {
+        List<Relationship> relationships = dependencies.map(dependency -> dependency.split(" > "))
+            .map(ends -> new Relationship(ends[0], ends[1], RelationshipType.IMPORTS, null,
+                ends[0].contains("/") ? "Python" : "Java")).toList();
+        ArchitectureModel model = new ArchitectureModel("Shop", "1.0", List.of(), List.of(), List.of(), relationships,
+            List.of(), List.of(), List.of(), null, null);
+        assertThat(generator.generate(model, DiagramType.DEPENDENCY_GRAPH, config).content()).doesNotContain("-.->");
+        return generator.generate(model, DiagramType.PACKAGE_DEPENDENCIES, config).content();
+    }
+
+    @Test
+    void generate_packageDependencies_drawsOneDiagramForEachModule() {
+        assertThat(packageDiagram(Stream.of())).contains("No package dependencies found");
+
+        String diagram = packageDiagram(Stream.of("shop:com.shop.web > shop:com.shop.data", "app/api > app/core.gen",
+            "shop:com.shop.data > shop:com.shop.web", "shop:com.shop.web > shop:com.shop", "shop:com.shop.web > lib:com.lib"));
+
+        assertThat(diagram).contains("- `shop:com.shop.data` → `shop:com.shop.web` → `shop:com.shop.data`\n")
+            .contains("## Project", "[\"api\"]", "[\"core.gen\"]")
+            .contains("## shop", "[\"shop.web\"]", "[\"shop.data\"]", "[\"shop\"]", "([\"lib\"])")
+            .contains("p0 ==> p1", "p1 --> ").doesNotContain("## lib", "combined");
+    }
+
+    @Test
+    void generate_packageDependencies_combinesPackagesOfLargeModules() {
+        String diagram = packageDiagram(java.util.stream.IntStream.range(0, 300).boxed()
+            .flatMap(i -> Stream.of("app/web/w" + i + " > app/data/d" + i, "app/web/w" + i + " > app/web/w" + (i + 1))));
+
+        assertThat(diagram).contains("this module has 600 dependencies", "p0[\"web\"]\n  p1[\"data\"]\n  p0 --> p1\n```");
+
+        String oneRoot = packageDiagram(java.util.stream.IntStream.range(0, 100).boxed()
+            .flatMap(i -> Stream.of("app/a" + i + "/x > app/b/x", "manage > app/b/x")));
+        assertThat(oneRoot).as("combining more would leave one arrow").contains("[\"app/a99\"]").contains("combined");
     }
 
     @Test

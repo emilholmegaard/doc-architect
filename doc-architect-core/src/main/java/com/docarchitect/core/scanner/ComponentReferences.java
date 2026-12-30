@@ -6,6 +6,7 @@ import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.RelationshipType;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -114,6 +115,9 @@ public final class ComponentReferences {
      * @return relationship with resolved ends
      */
     public Relationship link(Relationship relationship) {
+        if (relationship.type() == RelationshipType.IMPORTS) {
+            return relationship; // Package names, which can equal the name of a component
+        }
         return new Relationship(resolve(relationship.sourceId()), resolve(relationship.targetId()),
             relationship.type(), relationship.description(), relationship.technology());
     }

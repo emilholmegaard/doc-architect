@@ -19,6 +19,9 @@ public enum RelationshipType {
     /** Generic dependency relationship */
     DEPENDS_ON,
 
+    /** Package that imports another package in the same project. The IDs are package names, not component IDs. */
+    IMPORTS,
+
     /** Reads data from (database, cache) */
     READS_FROM,
 

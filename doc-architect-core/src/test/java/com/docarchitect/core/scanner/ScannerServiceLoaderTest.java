@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>Duplicate scanner IDs</li>
  * </ul>
  *
- * <p>Expected scanner count: 48 scanners
+ * <p>Expected scanner count: 53 scanners
  * <ul>
  *   <li>12 Java/JVM scanners (Maven, Gradle, Spring Components, Spring REST, JAX-RS, JPA, MongoDB, Kafka, Kafka Streams, RabbitMQ, HTTP Client, gRPC Service)</li>
  *   <li>8 Python scanners (Pip/Poetry, Django Apps, FastAPI, Flask, SQLAlchemy, Django ORM, Celery, Faust)</li>
@@ -49,7 +49,7 @@ class ScannerServiceLoaderTest {
      * Expected number of scanner implementations.
      * Update this constant when adding new scanners.
      */
-    private static final int EXPECTED_SCANNER_COUNT = 48;
+    private static final int EXPECTED_SCANNER_COUNT = 53;
 
     @Test
     void serviceLoader_discoversAllRegisteredScanners() {

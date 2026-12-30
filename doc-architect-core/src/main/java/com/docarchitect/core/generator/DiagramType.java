@@ -16,6 +16,9 @@ public enum DiagramType {
     /** Dependency graph showing component dependencies */
     DEPENDENCY_GRAPH,
 
+    /** Dependencies between the packages of a project, from imports */
+    PACKAGE_DEPENDENCIES,
+
     /** Entity-relationship diagram */
     ER_DIAGRAM,
 

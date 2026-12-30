@@ -32,8 +32,8 @@ public class GenerateCommand implements Callable<Integer> {
     private static final Logger log = LoggerFactory.getLogger(GenerateCommand.class);
 
     @Option(names = {"-t", "--type"}, required = true,
-        description = "Diagram type: all, c4-context, c4-container, c4-component, dependency-graph, er-diagram, "
-            + "message-flow, sequence or api-catalog")
+        description = "Diagram type: all, c4-context, c4-container, c4-component, dependency-graph, "
+            + "package-dependencies, er-diagram, message-flow, sequence or api-catalog")
     private String diagramType;
 
     @Option(names = {"-g", "--generator"}, split = ",",

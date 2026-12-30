@@ -215,6 +215,7 @@ docs/architecture/
 │   └── component-catalog.md       # All components with details
 ├── dependencies/
 │   ├── dependency-graph.md        # Diagram
+│   ├── package-dependencies.md    # Dependencies and circles between packages
 │   └── dependency-matrix.md       # Table
 ├── api/
 │   ├── api-catalog.md             # REST, GraphQL and gRPC endpoints

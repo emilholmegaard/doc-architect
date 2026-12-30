@@ -9,6 +9,7 @@ import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
+import com.docarchitect.core.util.DependencyCycles;
 import com.docarchitect.core.util.EntityLookup;
 
 import java.util.ArrayList;
@@ -83,16 +84,46 @@ public final class ModelDiff {
     private void compareRelationships() {
         compareRelationships("Internal dependency",
             relationship -> relationship.type() != RelationshipType.CALLS);
+        comparePackages();
         compareRelationships("Service call", relationship -> relationship.type() == RelationshipType.CALLS);
 
-        List<Set<String>> knownCycles = new DependencyCycles(componentRelationships(baseline)).groups();
-        DependencyCycles cycles = new DependencyCycles(componentRelationships(current));
+        compareCycles(componentRelationships(baseline), componentRelationships(current));
+        compareCycles(packageRelationships(baseline), packageRelationships(current));
+    }
+
+    private void compareCycles(List<Relationship> before, List<Relationship> after) {
+        List<Set<String>> knownCycles = new DependencyCycles(before).groups();
+        DependencyCycles cycles = new DependencyCycles(after);
+        Set<List<String>> knownDependencies = before.stream().map(ModelDiff::ends).collect(Collectors.toSet());
         for (Set<String> group : cycles.groups()) {
             if (knownCycles.stream().noneMatch(known -> known.containsAll(group))) {
-                String path = cycles.path(group).stream().map(this::name).collect(Collectors.joining(" → "));
-                changes.add(new ModelChange(Kind.ADDED, "Circular dependency", path, "", Severity.SIGNIFICANT));
+                // Show the new dependency that closes the circle, because the group can also have old circles
+                List<String> path = after.stream()
+                    .filter(relationship -> group.containsAll(ends(relationship)))
+                    .filter(relationship -> !knownDependencies.contains(ends(relationship)))
+                    .flatMap(relationship -> cycles.pathThrough(relationship).stream())
+                    .findFirst().orElseGet(() -> cycles.path(group));
+                changes.add(new ModelChange(Kind.ADDED, "Circular dependency",
+                    path.stream().map(this::name).collect(Collectors.joining(" → ")), "", Severity.SIGNIFICANT));
             }
         }
+    }
+
+    private void comparePackages() {
+        List<Relationship> before = packageRelationships(baseline);
+        // New code brings new dependencies. A new dependency between existing packages changes the structure.
+        Set<String> knownPackages = before.stream().flatMap(relationship -> ends(relationship).stream())
+            .collect(Collectors.toSet());
+        compare("Package dependency", before, packageRelationships(current),
+            relationship -> knownPackages.containsAll(ends(relationship)) ? Severity.SIGNIFICANT : Severity.MINOR,
+            relationship -> Severity.MINOR,
+            relationship -> relationship.sourceId() + " " + relationship.targetId(),
+            relationship -> relationship.sourceId() + " → " + relationship.targetId(),
+            (oldDependency, newDependency) -> List.of());
+    }
+
+    private static List<String> ends(Relationship relationship) {
+        return List.of(relationship.sourceId(), relationship.targetId());
     }
 
     private void compareRelationships(String category, Predicate<Relationship> filter) {
@@ -172,7 +203,14 @@ public final class ModelDiff {
 
     private static List<Relationship> componentRelationships(ArchitectureModel model) {
         EntityLookup entities = new EntityLookup(model.dataEntities());
-        return model.relationships().stream().filter(relationship -> !entities.connectsEntities(relationship)).toList();
+        return model.relationships().stream()
+            .filter(relationship -> relationship.type() != RelationshipType.IMPORTS)
+            .filter(relationship -> !entities.connectsEntities(relationship)).toList();
+    }
+
+    private static List<Relationship> packageRelationships(ArchitectureModel model) {
+        return model.relationships().stream()
+            .filter(relationship -> relationship.type() == RelationshipType.IMPORTS).toList();
     }
 
     private static List<Relationship> entityRelationships(ArchitectureModel model) {

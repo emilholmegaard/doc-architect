@@ -32,6 +32,7 @@ public final class ScannerGroups {
         Map.entry("java", List.of(
             "maven-dependencies",
             "gradle-dependencies",
+            "java-package-dependencies",
             "spring-components",
             "spring-rest-api",
             "jaxrs-api",
@@ -47,6 +48,7 @@ public final class ScannerGroups {
         // Python ecosystem
         Map.entry("python", List.of(
             "pip-poetry-dependencies",
+            "python-package-dependencies",
             "django-apps",
             "django-orm",
             "fastapi-rest",
@@ -59,6 +61,7 @@ public final class ScannerGroups {
         // .NET ecosystem
         Map.entry("dotnet", List.of(
             "nuget-dependencies",
+            "dotnet-namespace-dependencies",
             "dotnet-solution",
             "aspnetcore-rest",
             "entity-framework",
@@ -70,6 +73,7 @@ public final class ScannerGroups {
         // Go ecosystem
         Map.entry("go", List.of(
             "go-modules",
+            "go-package-dependencies",
             "go-http-router",
             "go-struct",
             "grpc-service-go"
@@ -96,6 +100,7 @@ public final class ScannerGroups {
         // JavaScript/TypeScript ecosystem
         Map.entry("javascript", List.of(
             "npm-dependencies",
+            "javascript-package-dependencies",
             "express-api"
         )),
 
