@@ -1,5 +1,6 @@
 package com.docarchitect.core.generator.impl;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Locale;
@@ -103,6 +104,10 @@ public class MermaidGenerator implements DiagramGenerator {
     private static final String TABLE_NAME_SANITIZATION_PATTERN = "[^a-zA-Z0-9_]";
 
     private static final String EXTERNAL_ID_PREFIX = "external_";
+
+    /** Mermaid refuses diagrams with more than 50,000 characters. */
+    private static final int MAX_DIAGRAM_LENGTH = 48_000;
+    private static final String GRAPHQL_TYPE_PREFIX = "graphql-";
 
     // Placeholder nodes for empty graphs
     private static final String NO_COMPONENTS_NODE = "  A[No components found]\n";
@@ -548,15 +553,48 @@ public class MermaidGenerator implements DiagramGenerator {
         sb.append(CODE_BLOCK_START);
         sb.append(ER_DIAGRAM).append(MARKDOWN_NEWLINE);
 
-        if (model.dataEntities().isEmpty()) {
+        List<DataEntity> entities = diagramEntities(model.dataEntities());
+        List<String> notes = new ArrayList<>();
+        if (entities.size() < model.dataEntities().size()) {
+            notes.add("GraphQL types are only in the entity catalog.");
+        }
+        if (entities.isEmpty()) {
             appendErPlaceholder(sb);
         } else {
-            appendEntityDefinitions(sb, model.dataEntities());
-            Set<Set<String>> connected = appendEntityRelationships(sb, model);
-            appendInferredRelationships(sb, model.dataEntities(), connected);
+            String content = erContent(entities, model.relationships(), false);
+            if (content.length() > MAX_DIAGRAM_LENGTH) {
+                List<DataEntity> shown = entities;
+                content = erContent(shown, model.relationships(), true);
+                while (content.length() > MAX_DIAGRAM_LENGTH && shown.size() > 1) {
+                    shown = shown.subList(0, shown.size() * 3 / 4);
+                    content = erContent(shown, model.relationships(), true);
+                }
+                notes.add("The diagram is too large to show everything. It shows " + shown.size() + " of " + entities.size()
+                    + " entities, and only their keys. The entity catalog has all of them.");
+            }
+            sb.append(content);
         }
 
         sb.append(CODE_BLOCK_END);
+        notes.forEach(note -> sb.append(MARKDOWN_NEWLINE).append(note).append(MARKDOWN_NEWLINE));
+        return sb.toString();
+    }
+
+    /**
+     * Returns the entities of the database. GraphQL types describe an API, so they are only used if there is no database.
+     */
+    private List<DataEntity> diagramEntities(List<DataEntity> entities) {
+        List<DataEntity> stored = entities.stream()
+            .filter(entity -> entity.type() == null || !entity.type().startsWith(GRAPHQL_TYPE_PREFIX))
+            .toList();
+        return stored.isEmpty() ? entities : stored;
+    }
+
+    private String erContent(List<DataEntity> entities, List<Relationship> relationships, boolean keysOnly) {
+        StringBuilder sb = new StringBuilder();
+        appendEntityDefinitions(sb, entities, keysOnly);
+        Set<Set<String>> connected = appendEntityRelationships(sb, entities, relationships);
+        appendInferredRelationships(sb, entities, connected);
         return sb.toString();
     }
 
@@ -576,9 +614,14 @@ public class MermaidGenerator implements DiagramGenerator {
      *
      * @param sb the string builder
      * @param entities list of data entities to render
+     * @param keysOnly true to leave out fields that aren't primary or foreign keys
      */
-    private void appendEntityDefinitions(StringBuilder sb, List<DataEntity> entities) {
+    private void appendEntityDefinitions(StringBuilder sb, List<DataEntity> entities, boolean keysOnly) {
         for (DataEntity entity : entities) {
+            if (keysOnly) {
+                appendEntityKeys(sb, entity);
+                continue;
+            }
             sb.append("  ").append(sanitizeTableName(entity.name())).append(" {\n");
 
             if (entity.fields().isEmpty()) {
@@ -589,6 +632,19 @@ public class MermaidGenerator implements DiagramGenerator {
 
             sb.append("  }\n");
         }
+    }
+
+    private void appendEntityKeys(StringBuilder sb, DataEntity entity) {
+        List<DataEntity.Field> keys = entity.fields().stream()
+            .filter(field -> isPrimaryKeyField(field.name(), entity.primaryKey()) || isForeignKeyField(field))
+            .toList();
+        sb.append("  ").append(sanitizeTableName(entity.name()));
+        if (!keys.isEmpty()) {
+            sb.append(" {\n");
+            appendEntityFields(sb, keys, entity.primaryKey());
+            sb.append("  }");
+        }
+        sb.append(MARKDOWN_NEWLINE);
     }
 
     /**
@@ -635,13 +691,14 @@ public class MermaidGenerator implements DiagramGenerator {
      * Appends the relationships that scanners found, one line for each pair of entities.
      *
      * @param sb the string builder
-     * @param model the architecture model
+     * @param shown entities in the diagram
+     * @param relationships all relationships of the model
      * @return pairs of entity names that have a line
      */
-    private Set<Set<String>> appendEntityRelationships(StringBuilder sb, ArchitectureModel model) {
-        EntityLookup entities = new EntityLookup(model.dataEntities());
+    private Set<Set<String>> appendEntityRelationships(StringBuilder sb, List<DataEntity> shown, List<Relationship> relationships) {
+        EntityLookup entities = new EntityLookup(shown);
         Set<Set<String>> connected = new HashSet<>();
-        model.relationships().stream()
+        relationships.stream()
             .filter(entities::connectsEntities)
             .sorted(Comparator.comparing(relationship -> cardinality(relationship) == null))
             .forEach(relationship -> {
@@ -915,16 +972,21 @@ public class MermaidGenerator implements DiagramGenerator {
         sb.append(CODE_BLOCK_START);
         sb.append(SEQUENCE_DIAGRAM).append(MARKDOWN_NEWLINE);
 
+        int shown = 0;
         if (model.apiEndpoints().isEmpty()) {
             sb.append(NO_API_ENDPOINTS_NODE);
         } else {
             Set<String> participants = collectParticipants(model);
             appendSequenceParticipants(sb, participants);
             sb.append(MARKDOWN_NEWLINE);
-            appendApiCallSequences(sb, model);
+            shown = appendApiCallSequences(sb, model);
         }
 
         sb.append(CODE_BLOCK_END);
+        if (shown < model.apiEndpoints().size()) {
+            sb.append("\nThe diagram is too large to show everything. It shows ").append(shown).append(" of ")
+                .append(model.apiEndpoints().size()).append(" endpoints. The API catalog has all of them.\n");
+        }
         return sb.toString();
     }
 
@@ -964,9 +1026,12 @@ public class MermaidGenerator implements DiagramGenerator {
      *
      * @param sb the string builder
      * @param model the architecture model
+     * @return number of endpoints that fit in the diagram
      */
-    private void appendApiCallSequences(StringBuilder sb, ArchitectureModel model) {
+    private int appendApiCallSequences(StringBuilder sb, ArchitectureModel model) {
+        int count = 0;
         for (ApiEndpoint endpoint : model.apiEndpoints()) {
+            int start = sb.length();
             String compName = getComponentName(model, endpoint.componentId());
             String method = endpoint.method() != null ? endpoint.method() : "CALL";
             String path = endpoint.path();
@@ -980,7 +1045,13 @@ public class MermaidGenerator implements DiagramGenerator {
             }
 
             sb.append("  ").append(sanitizeId(compName)).append("->>Client: Response\n");
+            if (sb.length() > MAX_DIAGRAM_LENGTH) {
+                sb.setLength(start);
+                break;
+            }
+            count++;
         }
+        return count;
     }
 
     /**

@@ -7,8 +7,10 @@ import com.docarchitect.core.model.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.*;
@@ -269,12 +271,12 @@ class MermaidGeneratorTest {
 
     @Test
     void generate_packageDependencies_combinesPackagesOfLargeModules() {
-        String diagram = packageDiagram(java.util.stream.IntStream.range(0, 300).boxed()
+        String diagram = packageDiagram(IntStream.range(0, 300).boxed()
             .flatMap(i -> Stream.of("app/web/w" + i + " > app/data/d" + i, "app/web/w" + i + " > app/web/w" + (i + 1))));
 
         assertThat(diagram).contains("this module has 600 dependencies", "p0[\"web\"]\n  p1[\"data\"]\n  p0 --> p1\n```");
 
-        String oneRoot = packageDiagram(java.util.stream.IntStream.range(0, 100).boxed()
+        String oneRoot = packageDiagram(IntStream.range(0, 100).boxed()
             .flatMap(i -> Stream.of("app/a" + i + "/x > app/b/x", "manage > app/b/x")));
         assertThat(oneRoot).as("combining more would leave one arrow").contains("[\"app/a99\"]").contains("combined");
     }
@@ -500,5 +502,45 @@ class MermaidGeneratorTest {
             "TestProject", "1.0", List.of(), List.of(), List.of(),
             List.of(), List.of(), List.of(), List.of(), null, null
         );
+    }
+
+    private static ArchitectureModel modelWith(List<ApiEndpoint> endpoints, List<DataEntity> entities) {
+        return new ArchitectureModel("Shop", "1", List.of(), List.of(), List.of(), List.of(), endpoints, List.of(), entities, null, null);
+    }
+
+    private static List<DataEntity> entities(int count, String type) {
+        List<DataEntity.Field> fields = Stream.of("id", "customer_id", "a_long_name_for_a_field", "another_long_name")
+            .map(name -> new DataEntity.Field(name, "String", true, null)).toList();
+        return IntStream.range(0, count)
+            .mapToObj(i -> new DataEntity("shop", type + i, type, fields, "id", null)).toList();
+    }
+
+    @Test
+    void generate_erDiagram_showsGraphQlTypesOnlyWithoutDatabase() {
+        List<DataEntity> types = entities(1, "graphql-type");
+        List<DataEntity> all = new ArrayList<>(types);
+        all.addAll(entities(1, "table"));
+
+        assertThat(generator.generate(modelWith(List.of(), all), DiagramType.ER_DIAGRAM, config).content())
+            .contains("TABLE0 {").doesNotContain("GRAPHQL_TYPE0").endsWith("GraphQL types are only in the entity catalog.\n");
+        assertThat(generator.generate(modelWith(List.of(), types), DiagramType.ER_DIAGRAM, config).content())
+            .contains("GRAPHQL_TYPE0 {").endsWith("```\n");
+    }
+
+    @Test
+    void generate_erDiagram_staysBelowLimitOfMermaid() {
+        assertThat(generator.generate(modelWith(List.of(), entities(500, "table")), DiagramType.ER_DIAGRAM, config).content())
+            .hasSizeLessThan(50_000).contains("TABLE499 {", "customer_id", "500 of 500 entities").doesNotContain("a_long_name");
+        assertThat(generator.generate(modelWith(List.of(), entities(5_000, "table")), DiagramType.ER_DIAGRAM, config).content())
+            .hasSizeLessThan(50_000).contains(" of 5000 entities");
+    }
+
+    @Test
+    void generate_sequence_staysBelowLimitOfMermaid() {
+        List<ApiEndpoint> endpoints = IntStream.range(0, 2_000)
+            .mapToObj(i -> new ApiEndpoint("shop", ApiType.REST, "/orders/" + i, "GET", "Order " + i, null, null, null)).toList();
+
+        assertThat(generator.generate(modelWith(endpoints, List.of()), DiagramType.SEQUENCE, config).content())
+            .hasSizeLessThan(50_000).contains("Response\n```\n", " of 2000 endpoints. The API catalog has all of them.");
     }
 }

@@ -411,4 +411,20 @@ class GraphQLScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         assertThat(result.apiEndpoints()).hasSize(500);
     }
+
+    @Test
+    void scan_withSchemaBelowOwnLimits_ignoresLimitsOfParser() throws IOException {
+        StringBuilder schema = new StringBuilder("type Query { first: Type0 }\n");
+        for (int i = 0; i < 40_000; i++) {
+            schema.append("type Type").append(i).append(" { id: ID! name: String! }\n");
+        }
+        assertThat(schema.length()).isGreaterThan(1_048_576);
+        createFile("schema/large.graphql", schema.toString());
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.dataEntities()).hasSize(40_000);
+        assertThat(result.apiEndpoints()).hasSize(1);
+    }
 }

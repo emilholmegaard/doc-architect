@@ -252,10 +252,7 @@ public class GraphQLScanner extends AbstractRegexScanner {
     /**
      * Pre-filter files to skip those that are too large to parse safely.
      *
-     * <p>The graphql-java parser has a token limit (15,000 tokens by default) to prevent
-     * DoS attacks. Very large schema files (e.g., Saleor's monolithic schema.graphql with 35k+ lines)
-     * may exceed this limit and fail to parse. This method uses configurable limits to
-     * pre-filter files before attempting to parse them.
+     * <p>These are the only limits on the size of a schema.
      *
      * <p><b>Detection Strategy:</b>
      * <ol>
@@ -305,8 +302,8 @@ public class GraphQLScanner extends AbstractRegexScanner {
     /**
      * Parses a single GraphQL schema file using graphql-java Parser and extracts types and operations.
      *
-     * <p>Uses custom ParserOptions to increase the token limit beyond the default 15,000 tokens
-     * to support large schema files like Saleor's 35k+ line schema.
+     * <p>The size limits of the parser are turned off, because they protect servers against queries from strangers.
+     * {@link #shouldScanFile} has already checked the configurable limits.
      *
      * @param schemaFile path to GraphQL schema file
      * @param apiEndpoints list to add discovered API endpoints
@@ -320,10 +317,10 @@ public class GraphQLScanner extends AbstractRegexScanner {
             .replace(GRAPHQL_EXTENSION, "")
             .replace(GQL_EXTENSION, "");
 
-        // Parse GraphQL schema using graphql-java library with increased token limit
-        // Default is 15,000 tokens; we increase to 200,000 to handle large schemas like Saleor (35k+ lines)
         ParserOptions parserOptions = ParserOptions.newParserOptions()
-            .maxTokens(200_000)
+            .maxCharacters(Integer.MAX_VALUE)
+            .maxTokens(Integer.MAX_VALUE)
+            .maxWhitespaceTokens(Integer.MAX_VALUE)
             .build();
         ParserEnvironment parserEnvironment = ParserEnvironment.newParserEnvironment()
             .document(content)
