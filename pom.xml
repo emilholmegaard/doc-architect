@@ -34,7 +34,7 @@
         <logback.version>1.6.10</logback.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <javaparser.version>3.29.0</javaparser.version>
-        <jackson.version>2.18.13</jackson.version>
+        <jackson.version>2.23.1</jackson.version>
         <graphql-java.version>26.2</graphql-java.version>
         <avro.version>1.12.2</avro.version>
         <protobuf.version>4.37.1</protobuf.version>
@@ -96,38 +96,13 @@
                 <version>${protobuf.version}</version>
             </dependency>
 
-            <!-- Jackson Core (must be same version as dataformats) -->
+            <!-- The BOM aligns all Jackson modules, because jackson-annotations has its own version numbers -->
             <dependency>
-                <groupId>com.fasterxml.jackson.core</groupId>
-                <artifactId>jackson-core</artifactId>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
                 <version>${jackson.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.fasterxml.jackson.core</groupId>
-                <artifactId>jackson-annotations</artifactId>
-                <version>${jackson.version}</version>
-            </dependency>
-
-            <!-- Jackson XML/YAML -->
-            <dependency>
-                <groupId>com.fasterxml.jackson.dataformat</groupId>
-                <artifactId>jackson-dataformat-xml</artifactId>
-                <version>${jackson.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.fasterxml.jackson.dataformat</groupId>
-                <artifactId>jackson-dataformat-yaml</artifactId>
-                <version>${jackson.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.fasterxml.jackson.dataformat</groupId>
-                <artifactId>jackson-dataformat-toml</artifactId>
-                <version>${jackson.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.fasterxml.jackson.core</groupId>
-                <artifactId>jackson-databind</artifactId>
-                <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
 
             <!-- Logging -->
