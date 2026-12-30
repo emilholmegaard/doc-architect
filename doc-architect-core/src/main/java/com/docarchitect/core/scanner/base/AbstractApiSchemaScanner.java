@@ -5,6 +5,7 @@ import com.docarchitect.core.model.ApiSchema;
 import com.docarchitect.core.model.ApiType;
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.DataEntity;
+import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScanStatistics;
@@ -29,14 +30,14 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Base class for scanners that read the fields of the types that REST endpoints receive and return.
+ * Base class for scanners that read the fields of the types that REST endpoints and messages carry.
  *
- * <p>Starts with the type names that the API scanners found, and follows the types of the fields. Only files that
+ * <p>Starts with the type names that the API and messaging scanners found, and follows the types of the fields. Only files that
  * declare one of those types are parsed.</p>
  */
 public abstract class AbstractApiSchemaScanner extends AbstractScanner {
 
-    /** Runs after all API scanners. */
+    /** Runs after all API and messaging scanners. */
     private static final int PRIORITY = 85;
     /** Type names, but not the names of parameters, which have a colon after them. */
     private static final Pattern TYPE_NAME = Pattern.compile("\\b([A-Za-z_]\\w*)\\b(?!\\s*:)");
@@ -78,13 +79,21 @@ public abstract class AbstractApiSchemaScanner extends AbstractScanner {
 
     @Override
     public boolean appliesTo(ScanContext context) {
-        return restEndpoints(context).findAny().isPresent() && super.appliesTo(context);
+        return (restEndpoints(context).findAny().isPresent() || messageFlows(context).findAny().isPresent())
+            && super.appliesTo(context);
     }
 
     private static Stream<ApiEndpoint> restEndpoints(ScanContext context) {
         return context.previousResults().values().stream()
             .flatMap(result -> result.apiEndpoints().stream())
             .filter(endpoint -> endpoint.type() == ApiType.REST);
+    }
+
+    /** Returns the flows that were found in a file and not derived from an endpoint. */
+    private static Stream<MessageFlow> messageFlows(ScanContext context) {
+        return context.previousResults().values().stream()
+            .flatMap(result -> result.messageFlows().stream())
+            .filter(flow -> flow.messageType() != null && (flow.publishedIn() != null || flow.subscribedIn() != null));
     }
 
     @Override
@@ -107,6 +116,12 @@ public abstract class AbstractApiSchemaScanner extends AbstractScanner {
                 names.forEach(name -> closestFiles(sources, name, origin).forEach(file -> open.add(Map.entry(file, name))));
             }
         });
+        Map<String, Path> filesByPath = new HashMap<>();
+        sources.paths().forEach((file, path) -> filesByPath.put(path, file));
+        messageFlows(context).forEach(flow -> Stream.of(flow.publishedIn(), flow.subscribedIn())
+            .filter(origin -> origin != null && filesByPath.containsKey(origin.file()))
+            .forEach(origin -> TypeExpression.parse(flow.messageType()).names().forEach(name ->
+                closestFiles(sources, name, filesByPath.get(origin.file())).forEach(file -> open.add(Map.entry(file, name))))));
         while (!open.isEmpty()) {
             Map.Entry<Path, String> next = open.remove();
             if (!seen.add(next)) {

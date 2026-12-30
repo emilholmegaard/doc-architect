@@ -36,6 +36,7 @@ com.docarchitect.core.scanner.impl.dotnet.SolutionFileScanner
 com.docarchitect.core.scanner.impl.dotnet.AspNetCoreApiScanner
 com.docarchitect.core.scanner.impl.dotnet.EntityFrameworkScanner
 com.docarchitect.core.scanner.impl.dotnet.KafkaScanner
+com.docarchitect.core.scanner.impl.dotnet.EventBusScanner
 com.docarchitect.core.scanner.impl.dotnet.StreamizKafkaScanner
 com.docarchitect.core.scanner.impl.dotnet.GrpcServiceScanner
 

@@ -54,8 +54,8 @@ public class KafkaScanner extends AbstractAstScanner<DotNetAst.CSharpClass> {
 
     private static final String DEFAULT_MESSAGE_TYPE = "Object";
     private static final String DEFAULT_TOPIC = "unknown-topic";
-    private static final String UNKNOWN_PUBLISHER = "unknown-publisher";
-    private static final String UNKNOWN_SUBSCRIBER = "unknown-subscriber";
+    private static final String UNKNOWN_PUBLISHER = null;
+    private static final String UNKNOWN_SUBSCRIBER = null;
 
     public KafkaScanner() {
         super(AstParserFactory.getDotNetParser());
@@ -170,7 +170,7 @@ public class KafkaScanner extends AbstractAstScanner<DotNetAst.CSharpClass> {
             );
 
             if (result.isSuccess()) {
-                messageFlows.addAll(result.getData());
+                messageFlows.addAll(foundIn(context, csFile, result.getData()));
             }
         }
 

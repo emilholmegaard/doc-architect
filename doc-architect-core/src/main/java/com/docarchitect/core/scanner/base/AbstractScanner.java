@@ -1,5 +1,6 @@
 package com.docarchitect.core.scanner.base;
 
+import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.scanner.Scanner;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
@@ -217,5 +218,18 @@ public abstract class AbstractScanner implements Scanner {
             warnings,
             ScanStatistics.empty()
         );
+    }
+
+    /**
+     * Adds the file to the message flows that were found in it.
+     *
+     * @param context scan context
+     * @param file scanned file
+     * @param flows flows found in the file
+     * @return the flows with their origin
+     */
+    protected static List<MessageFlow> foundIn(ScanContext context, Path file, List<MessageFlow> flows) {
+        String path = AbstractPackageDependencyScanner.relativePath(context, file);
+        return flows.stream().map(flow -> flow.foundIn(path)).toList();
     }
 }

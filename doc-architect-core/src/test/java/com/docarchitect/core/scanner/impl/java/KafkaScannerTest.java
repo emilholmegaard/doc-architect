@@ -1,5 +1,6 @@
 package com.docarchitect.core.scanner.impl.java;
 
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
@@ -260,5 +261,107 @@ public class ProducerService {
 
         assertThat(result.messageFlows()).hasSize(1);
         assertThat(result.messageFlows().get(0).topic()).isEqualTo("my-topic");
+    }
+
+    @Test
+    void scan_withTemplateOfAnyName_findsTopicBehindConstantsAndSettings() throws IOException {
+        createFile("orders/src/main/resources/application.yml", "app:\n  topics:\n    paid-orders: orders.paid\n");
+        createFile("orders/src/main/java/shop/Topics.java",
+            "package shop; interface Topics { String CREATED = \"orders.created\"; }");
+        createFile("orders/src/main/java/shop/TopicSettings.java", """
+            package shop;
+            @ConfigurationProperties(prefix = "app.topics")
+            public record TopicSettings(String paidOrders) {}
+            """);
+        createFile("orders/src/main/java/shop/Orders.java", """
+            package shop;
+            import org.springframework.kafka.core.KafkaTemplate;
+            class Orders {
+                private static final String PREFIX = "orders.";
+                @Value("${app.topics.paid-orders}") private String paid;
+                @Value("${app.missing:orders.late}") private String late;
+                private final KafkaTemplate<Long, Order> template;
+                private final TopicSettings settings;
+                private final Mailer mailer;
+                void send(Order order, String topic) {
+                    template.send(Topics.CREATED, order.id(), order);
+                    this.template.send(PREFIX + "closed", new Closed());
+                    template.send(paid, order);
+                    template.send(late, order);
+                    template.send(settings.paidOrders(), order.receipt());
+                    template.send(topic, order);
+                    template.send(new ProducerRecord<>("orders.raw", order));
+                    mailer.send("no-topic", order);
+                }
+            }
+            """);
+
+        assertThat(scanner.scan(context).messageFlows())
+            .extracting(MessageFlow::topic, MessageFlow::messageType)
+            .containsExactlyInAnyOrder(tuple("orders.created", "Order"), tuple("orders.closed", "Closed"),
+                tuple("orders.paid", "Order"), tuple("orders.late", "Order"), tuple("orders.paid", "Order"),
+                tuple("${topic}", "Order"), tuple("orders.raw", "Order"));
+    }
+
+    @Test
+    void scan_recordsFile() throws IOException {
+        createFile("src/Listener.java", """
+            class Listener {
+                @KafkaListener(topicPattern = "orders.*")
+                void on(@Header("key") String key, ConsumerRecord<String, Order> order) {}
+            }
+            """);
+
+        assertThat(scanner.scan(context).messageFlows()).singleElement().satisfies(flow -> {
+            assertThat(flow.topic()).isEqualTo("orders.*");
+            assertThat(flow.messageType()).isEqualTo("ConsumerRecord<String,Order>");
+            assertThat(flow.publishedIn()).isNull();
+            assertThat(flow.subscribedIn().file()).isEqualTo("src/Listener.java");
+        });
+    }
+
+    @Test
+    void scan_withMicronautAndPlainClients_findsBothSides() throws IOException {
+        createFile("src/EventPublisher.java", """
+            package shop;
+            import io.micronaut.configuration.kafka.annotation.*;
+            @KafkaClient
+            interface EventPublisher {
+                @Topic("policies") void send(@KafkaKey String id, PolicyEvent event);
+            }
+            """);
+        createFile("src/PolicyListener.java", """
+            package shop;
+            import io.micronaut.configuration.kafka.annotation.*;
+            @KafkaListener(groupId = "x")
+            class PolicyListener {
+                @Topic({"policies", "claims"}) void on(PolicyEvent event) {}
+            }
+            """);
+        createFile("src/PlainConsumer.java", """
+            package shop;
+            import org.apache.kafka.clients.consumer.KafkaConsumer;
+            class PlainConsumer {
+                void run(KafkaConsumer<String, Claim> consumer, Newsletter letter) {
+                    consumer.subscribe(List.of("claims"));
+                    letter.subscribe("nobody");
+                }
+            }
+            """);
+        createFile("src/Handlers.java", """
+            package shop;
+            @KafkaListener(topics = "mixed")
+            class Handlers {
+                @KafkaHandler void on(First first) {}
+                @KafkaHandler void on(Second second) {}
+            }
+            """);
+
+        assertThat(scanner.scan(context).messageFlows())
+            .extracting(MessageFlow::publisherComponentId, MessageFlow::subscriberComponentId, MessageFlow::topic, MessageFlow::messageType)
+            .containsExactlyInAnyOrder(tuple("shop.EventPublisher", null, "policies", "PolicyEvent"),
+                tuple(null, "shop.PolicyListener", "policies", "PolicyEvent"), tuple(null, "shop.PolicyListener", "claims", "PolicyEvent"),
+                tuple(null, "shop.PlainConsumer", "claims", "Claim"),
+                tuple(null, "shop.Handlers", "mixed", "First"), tuple(null, "shop.Handlers", "mixed", "Second"));
     }
 }

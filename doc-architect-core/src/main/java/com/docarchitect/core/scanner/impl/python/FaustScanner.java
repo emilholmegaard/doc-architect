@@ -130,7 +130,9 @@ public class FaustScanner extends AbstractRegexScanner {
                 if (!shouldScanFile(pythonFile)) {
                     continue;
                 }
-                parseFaustFile(pythonFile, messageFlows);
+                List<MessageFlow> found = new ArrayList<>();
+                parseFaustFile(pythonFile, found);
+                messageFlows.addAll(foundIn(context, pythonFile, found));
             } catch (Exception e) {
                 log.warn("Failed to parse Python file: {} - {}", pythonFile, e.getMessage());
             }

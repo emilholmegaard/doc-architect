@@ -151,7 +151,7 @@ public abstract class AbstractPackageDependencyScanner extends AbstractScanner {
      * @param path file or directory
      * @return relative path, empty for the project itself
      */
-    protected static String relativePath(ScanContext context, Path path) {
+    public static String relativePath(ScanContext context, Path path) {
         return join(context.rootPath().toAbsolutePath().normalize().relativize(path.toAbsolutePath().normalize()));
     }
 
@@ -161,7 +161,7 @@ public abstract class AbstractPackageDependencyScanner extends AbstractScanner {
      * @param path relative path
      * @return path that is the same on all operating systems
      */
-    protected static String join(Path path) {
+    public static String join(Path path) {
         return Stream.iterate(0, index -> index < path.getNameCount(), index -> index + 1)
             .map(index -> path.getName(index).toString())
             .collect(Collectors.joining("/"));
@@ -195,7 +195,7 @@ public abstract class AbstractPackageDependencyScanner extends AbstractScanner {
      * @param file source file
      * @return directories inside the project
      */
-    protected static List<Path> directoriesAbove(ScanContext context, Path file) {
+    public static List<Path> directoriesAbove(ScanContext context, Path file) {
         List<Path> directories = new ArrayList<>();
         Path directory = file.getParent();
         while (directory != null && directory.startsWith(context.rootPath())) {

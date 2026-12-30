@@ -107,6 +107,7 @@ Group: `dotnet`
 | `entity-framework` | Entity Framework Scanner | 60 |
 | `grpc-service-dotnet` | gRPC Service Implementation Scanner (.NET) | 55 |
 | `dotnet-kafka-messaging` | Kafka Message Flow Scanner (.NET) | 70 |
+| `dotnet-event-bus` | .NET Event Bus Scanner | 70 |
 | `streamiz-kafka` | Streamiz.Kafka.Net Stream Processing Scanner | 75 |
 
 ### Go
@@ -165,6 +166,7 @@ Group: `messaging`
 | `kafka-streams` | Kafka Streams Topology Scanner | 75 |
 | `rabbitmq-messaging` | RabbitMQ Message Flow Scanner | 70 |
 | `dotnet-kafka-messaging` | Kafka Message Flow Scanner (.NET) | 70 |
+| `dotnet-event-bus` | .NET Event Bus Scanner | 70 |
 | `streamiz-kafka` | Streamiz.Kafka.Net Stream Processing Scanner | 75 |
 | `celery-tasks` | Celery Task Scanner | 50 |
 | `faust-streaming` | Faust Stream Processing Scanner | 65 |

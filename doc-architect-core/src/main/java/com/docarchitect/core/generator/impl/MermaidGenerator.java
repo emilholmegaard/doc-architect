@@ -3,6 +3,7 @@ package com.docarchitect.core.generator.impl;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Locale;
+import com.docarchitect.core.util.EventMap;
 import com.docarchitect.core.util.EntityLookup;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -741,11 +742,15 @@ public class MermaidGenerator implements DiagramGenerator {
     private String generateMessageFlow(ArchitectureModel model, GeneratorConfig config) {
         StringBuilder sb = new StringBuilder();
         sb.append(MARKDOWN_HEADER_PREFIX).append("Message Flow Diagram").append(MARKDOWN_NEWLINE.repeat(2));
+        FlowSettings settings = FlowSettings.from(config);
+        List<MessageFlow> flows = settings.select(model.messageFlows());
+        String events = EventDiagram.diagram(EventMap.create(flows, model.components()));
+        if (!events.isEmpty()) {
+            sb.append(events).append("## All Components\n\n");
+        }
         sb.append(CODE_BLOCK_START);
         sb.append(GRAPH_TB).append(MARKDOWN_NEWLINE);
 
-        FlowSettings settings = FlowSettings.from(config);
-        List<MessageFlow> flows = settings.select(model.messageFlows());
         if (flows.isEmpty()) {
             sb.append(NO_MESSAGE_FLOWS_NODE);
         } else {

@@ -1,5 +1,7 @@
 package com.docarchitect.core.generator.impl;
 
+import com.docarchitect.core.util.EventMap;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -544,6 +546,7 @@ public class MarkdownGenerator implements DiagramGenerator {
             return sb.toString();
         }
 
+        sb.append(EventDiagram.tables(EventMap.create(flows, model.components())));
         appendMessageFlowSection(sb, model, settings, apiCatalog, "Asynchronous Messages",
             flows.stream().filter(flow -> !RestFlows.isRest(flow)).toList());
         appendMessageFlowSection(sb, model, settings, apiCatalog, "REST Events",

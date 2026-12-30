@@ -15,6 +15,7 @@ import com.docarchitect.core.scanner.ApplicabilityStrategies;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
 import com.docarchitect.core.util.Technologies;
 
@@ -182,7 +183,7 @@ public class CeleryScanner extends AbstractRegexScanner {
         Map<String, TaskDefinition> taskDefinitions = new HashMap<>();
         for (Path pythonFile : pythonFiles) {
             try {
-                collectTaskDefinitions(pythonFile, taskDefinitions);
+                collectTaskDefinitions(context, pythonFile, taskDefinitions);
             } catch (Exception e) {
                 log.warn("Failed to parse Python file for task definitions: {} - {}", pythonFile, e.getMessage());
             }
@@ -191,7 +192,7 @@ public class CeleryScanner extends AbstractRegexScanner {
         // Second pass: find task invocations and create message flows
         for (Path pythonFile : pythonFiles) {
             try {
-                findTaskInvocations(pythonFile, taskDefinitions, messageFlows);
+                findTaskInvocations(context, pythonFile, taskDefinitions, messageFlows);
             } catch (Exception e) {
                 log.warn("Failed to parse Python file for task invocations: {} - {}", pythonFile, e.getMessage());
             }
@@ -213,7 +214,8 @@ public class CeleryScanner extends AbstractRegexScanner {
     /**
      * Collects all task definitions from a Python file.
      */
-    private void collectTaskDefinitions(Path file, Map<String, TaskDefinition> taskDefinitions) throws IOException {
+    private void collectTaskDefinitions(
+            ScanContext context, Path file, Map<String, TaskDefinition> taskDefinitions) throws IOException {
         List<String> lines = readFileLines(file);
         String componentId = extractModuleName(file);
 
@@ -241,7 +243,8 @@ public class CeleryScanner extends AbstractRegexScanner {
                     effectiveTaskName,
                     functionName,
                     componentId,
-                    queueName != null ? queueName : DEFAULT_QUEUE
+                    queueName != null ? queueName : DEFAULT_QUEUE,
+                    AbstractPackageDependencyScanner.relativePath(context, file)
                 );
 
                 taskDefinitions.put(functionName, taskDef);
@@ -255,6 +258,7 @@ public class CeleryScanner extends AbstractRegexScanner {
      * Finds task invocations and creates message flows.
      */
     private void findTaskInvocations(
+            ScanContext context,
             Path file,
             Map<String, TaskDefinition> taskDefinitions,
             List<MessageFlow> messageFlows) throws IOException {
@@ -289,7 +293,9 @@ public class CeleryScanner extends AbstractRegexScanner {
                     MESSAGE_TYPE_CELERY
                 );
 
-                messageFlows.add(messageFlow);
+                messageFlows.add(messageFlow.withOrigins(
+                    new MessageFlow.Origin(null, AbstractPackageDependencyScanner.relativePath(context, file)),
+                    new MessageFlow.Origin(null, taskDef.file)));
                 log.debug("Found Celery invocation: {} -> {} (queue: {})",
                     producerComponentId, taskDef.taskName, effectiveQueue);
             }
@@ -368,12 +374,14 @@ public class CeleryScanner extends AbstractRegexScanner {
         final String functionName;
         final String componentId;
         final String queueName;
+        final String file;
 
-        TaskDefinition(String taskName, String functionName, String componentId, String queueName) {
+        TaskDefinition(String taskName, String functionName, String componentId, String queueName, String file) {
             this.taskName = taskName;
             this.functionName = functionName;
             this.componentId = componentId;
             this.queueName = queueName;
+            this.file = file;
         }
     }
 }

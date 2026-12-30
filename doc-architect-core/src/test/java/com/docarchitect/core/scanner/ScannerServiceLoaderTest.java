@@ -49,7 +49,7 @@ class ScannerServiceLoaderTest {
      * Expected number of scanner implementations.
      * Update this constant when adding new scanners.
      */
-    private static final int EXPECTED_SCANNER_COUNT = 56;
+    private static final int EXPECTED_SCANNER_COUNT = 57;
 
     @Test
     void serviceLoader_discoversAllRegisteredScanners() {
@@ -143,6 +143,7 @@ class ScannerServiceLoaderTest {
                 "aspnetcore-rest",
                 "entity-framework",
                 "dotnet-kafka-messaging",
+                "dotnet-event-bus",
                 "streamiz-kafka",
                 "grpc-service-dotnet",
                 "composer-dependencies",

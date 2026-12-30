@@ -70,6 +70,7 @@ public final class ScannerGroups {
             "entity-framework",
             "grpc-service-dotnet",
             "dotnet-kafka-messaging",
+            "dotnet-event-bus",
             "streamiz-kafka"
         )),
 
@@ -113,6 +114,7 @@ public final class ScannerGroups {
             "kafka-streams",
             "rabbitmq-messaging",
             "dotnet-kafka-messaging",
+            "dotnet-event-bus",
             "streamiz-kafka",
             "celery-tasks",
             "faust-streaming",

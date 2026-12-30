@@ -86,7 +86,7 @@ Chats on a website can't start programs on your computer, and can't use it.
 | `find_dependencies` | What a component or package uses and what uses it, or which components use a library |
 | `list_endpoints` | API endpoints with request and response types |
 | `list_entities` | Database tables and collections with keys and fields |
-| `list_message_flows` | Messages and events between components |
+| `list_message_flows` | Events with the services and files that send and receive them |
 | `check_changes` | [Architecture changes](architecture-guard.md#what-it-notices) since the branch left the main branch, including uncommitted ones |
 
 The lists can be filtered. They show 50 elements unless the assistant asks for more, so a large project doesn't fill the

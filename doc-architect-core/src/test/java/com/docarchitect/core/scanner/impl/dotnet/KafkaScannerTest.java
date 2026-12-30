@@ -54,7 +54,7 @@ class KafkaScannerTest extends ScannerTestBase {
 
         assertThat(result.messageFlows()).hasSize(1);
         MessageFlow flow = result.messageFlows().get(0);
-        assertThat(flow.publisherComponentId()).isEqualTo("unknown-publisher");
+        assertThat(flow.publisherComponentId()).isNull();
         assertThat(flow.subscriberComponentId()).isEqualTo("MyApp.Consumers.OrderConsumer");
         assertThat(flow.topic()).isEqualTo("orders-topic");
         assertThat(flow.broker()).isEqualTo("kafka");
@@ -135,7 +135,7 @@ class KafkaScannerTest extends ScannerTestBase {
         assertThat(result.messageFlows()).hasSize(1);
         MessageFlow flow = result.messageFlows().get(0);
         assertThat(flow.publisherComponentId()).isEqualTo("MyApp.Services.MessageProducerService");
-        assertThat(flow.subscriberComponentId()).isEqualTo("unknown-subscriber");
+        assertThat(flow.subscriberComponentId()).isNull();
         assertThat(flow.messageType()).isEqualTo("PaymentEvent");
     }
 

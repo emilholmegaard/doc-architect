@@ -8,6 +8,7 @@ import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.util.EventMap;
 
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -150,9 +151,36 @@ final class ArchitectureAnswers {
         return list("Data entities", model.dataEntities(), this::describe, filter, limit);
     }
 
-    /** Lists message flows. */
+    /** Lists events with the services that send and receive them. */
     String messageFlows(String filter, int limit) {
-        return list("Message flows", model.messageFlows(), this::describe, filter, limit);
+        EventMap events = EventMap.create(model.messageFlows(), model.components());
+        List<MessageFlow> requests = model.messageFlows().stream()
+            .filter(flow -> !EventMap.isAsynchronous(flow)).toList();
+        if (events.events().isEmpty()) {
+            return list("Message flows", requests, this::describe, filter, limit);
+        }
+        String answer = list("Events", events.events(), ArchitectureAnswers::describe, filter, limit);
+        return requests.isEmpty() ? answer
+            : answer + "\n" + list("REST events and resources", requests, this::describe, filter, limit);
+    }
+
+    private static String describe(EventMap.Event event) {
+        StringBuilder sb = new StringBuilder(event.name()).append(" (").append(event.broker()).append(")");
+        append(sb, ", message: ", String.join(", ", event.messageTypes().stream().limit(MAX_FIELDS).toList()));
+        append(sb, ", sent by: ", participants(event.senders()));
+        append(sb, ", received by: ", participants(event.receivers()));
+        return sb.append(switch (event.status()) {
+            case MATCHED -> "";
+            case NO_RECEIVER -> ", NO RECEIVER FOUND";
+            case NO_SENDER -> ", NO SENDER FOUND";
+            case UNKNOWN_NAME -> ", name only known at runtime";
+        }).toString();
+    }
+
+    private static String participants(List<EventMap.Participant> participants) {
+        return participants.stream().map(participant -> participant.files().isEmpty() ? participant.service()
+                : participant.service() + " [" + String.join(", ", participant.files()) + "]")
+            .collect(Collectors.joining("; "));
     }
 
     private static <T> String list(String title, List<T> items, Function<T, String> text, String filter, int limit) {

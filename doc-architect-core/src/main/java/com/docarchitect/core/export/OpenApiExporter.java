@@ -107,6 +107,11 @@ public final class OpenApiExporter {
         if (!schemas.components().isEmpty()) {
             document.put("components", Map.of("schemas", schemas.components()));
         }
+        return serialize(document, asJson);
+    }
+
+    /** Writes a document as YAML or JSON. */
+    static String serialize(Map<String, Object> document, boolean asJson) {
         try {
             ObjectMapper mapper = asJson
                 ? new ObjectMapper()
@@ -114,7 +119,7 @@ public final class OpenApiExporter {
                     .enable(YAMLGenerator.Feature.ALWAYS_QUOTE_NUMBERS_AS_STRINGS));
             return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(document).stripTrailing() + "\n";
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to serialize OpenAPI document", e);
+            throw new IllegalStateException("Failed to serialize API document", e);
         }
     }
 

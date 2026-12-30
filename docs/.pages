@@ -9,6 +9,7 @@ nav:
     - AI Assistants: ai-assistants.md
     - Scanner Reference: scanners.md
     - Model and OpenAPI Export: model-export.md
+    - Events Between Services: event-map.md
     - REST Calls in Diagrams: rest-flows.md
     - Local CI Testing: local-ci-testing.md
     - Real-World Testing: real-world-testing.md

@@ -1,5 +1,6 @@
 package com.docarchitect.core.scanner.impl.java;
 
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
@@ -456,5 +457,44 @@ public class ExchangeProducer {
 
         ScanResult result = scanner.scan(context);
         assertThat(result.messageFlows()).isEmpty();
+    }
+
+    @Test
+    void scan_withBoundQueue_connectsListenerToExchange() throws IOException {
+        createFile("src/RabbitConfig.java", """
+            class RabbitConfig {
+                static final String EXCHANGE = "shop";
+                @Bean Queue orders() { return new Queue("orders-queue", true); }
+                @Bean Queue audit() { return QueueBuilder.durable("audit-queue").build(); }
+                @Bean TopicExchange exchange() { return new TopicExchange(EXCHANGE); }
+                @Bean Binding ordersBinding(Queue orders, TopicExchange any) { return BindingBuilder.bind(orders).to(any).with("order.*"); }
+                @Bean Binding auditBinding() { return BindingBuilder.bind(audit()).to(exchange()).with("#"); }
+            }
+            """);
+        createFile("src/Sender.java", """
+            import org.springframework.amqp.core.AmqpTemplate;
+            class Sender {
+                private AmqpTemplate amqp;
+                void send(Order order) {
+                    amqp.convertAndSend(RabbitConfig.EXCHANGE, "order.created", order);
+                    amqp.convertAndSend("audit-queue", order);
+                    amqp.convertAndSend("", "mail-queue", order);
+                }
+            }
+            """);
+        createFile("src/Receiver.java", """
+            class Receiver {
+                @RabbitListener(queues = "orders-queue") void order(Order order) {}
+                @RabbitListener(queues = "audit-queue") void audit(Order order) {}
+                @RabbitListener(bindings = @QueueBinding(value = @Queue, exchange = @Exchange("news"), key = "x"))
+                void news(News news) {}
+            }
+            """);
+
+        assertThat(scanner.scan(context).messageFlows())
+            .extracting(flow -> flow.publisherComponentId() != null, MessageFlow::topic, MessageFlow::messageType)
+            .containsExactlyInAnyOrder(tuple(true, "shop", "Order"), tuple(true, "audit-queue", "Order"),
+                tuple(true, "mail-queue", "Order"), tuple(false, "shop", "Order"), tuple(false, "shop", "Order"),
+                tuple(false, "audit-queue", "Order"), tuple(false, "news", "News"));
     }
 }

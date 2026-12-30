@@ -8,6 +8,7 @@ import com.docarchitect.core.scanner.InternalDependencies;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.Scanner;
+import com.docarchitect.core.scanner.ServiceDirectories;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -357,6 +358,22 @@ final class ProjectScanner {
             .toList();
     }
 
+    private Map<Path, String> repositoryNamesByPath(ProjectConfig config) {
+        if (config.repositories() == null) {
+            return Map.of(projectPath, projectName(config));
+        }
+        Map<Path, String> names = new HashMap<>();
+        config.repositories().forEach(repository -> {
+            Path path = projectPath.resolve(repository.path() != null ? repository.path() : ".").normalize();
+            names.putIfAbsent(path, repository.name() != null ? repository.name() : String.valueOf(path.getFileName()));
+        });
+        return names;
+    }
+
+    private static String service(MessageFlow.Origin origin) {
+        return origin == null ? null : origin.service();
+    }
+
     private Component withRelativePath(Component component) {
         if (component.repository() == null || !Path.of(component.repository()).startsWith(projectPath)) {
             return component;
@@ -401,6 +418,9 @@ final class ProjectScanner {
         allDataEntities.replaceAll(references::link);
         allRelationships.replaceAll(references::link);
 
+        allMessageFlows = new ServiceDirectories(projectPath, repositoryNamesByPath(config), allComponents)
+            .addServices(allMessageFlows);
+
         InternalDependencies internalDependencies = new InternalDependencies(allComponents);
         List<Dependency> externalDependencies = new ArrayList<>();
         for (Dependency dependency : allDependencies) {
@@ -411,7 +431,8 @@ final class ProjectScanner {
 
         allDependencies = deduplicateByKey(allDependencies, d -> d.sourceComponentId() + ":" + d.groupId() + ":" + d.artifactId() + ":" + d.version());
         allApiEndpoints = deduplicateByKey(allApiEndpoints, e -> e.componentId() + ":" + e.method() + ":" + e.path());
-        allMessageFlows = deduplicateByKey(allMessageFlows, m -> m.topic() + ":" + m.publisherComponentId() + ":" + m.subscriberComponentId());
+        allMessageFlows = deduplicateByKey(allMessageFlows, m -> m.topic() + ":" + m.publisherComponentId() + ":" + m.subscriberComponentId()
+            + ":" + service(m.publishedIn()) + ":" + service(m.subscribedIn()) + ":" + m.messageType());
         allDataEntities = deduplicateByKey(allDataEntities, e -> e.componentId() + ":" + e.name());
         allRelationships = deduplicateByKey(allRelationships, r -> r.sourceId() + ":" + r.targetId() + ":" + r.type());
 

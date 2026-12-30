@@ -138,7 +138,9 @@ public class StreamizKafkaScanner extends AbstractRegexScanner {
                     skippedFiles++;
                     continue;
                 }
-                parseStreamizFile(csFile, messageFlows);
+                List<MessageFlow> found = new ArrayList<>();
+                parseStreamizFile(csFile, found);
+                messageFlows.addAll(foundIn(context, csFile, found));
                 parsedFiles++;
             } catch (Exception e) {
                 log.warn("Failed to parse C# file: {} - {}", csFile, e.getMessage());

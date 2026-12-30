@@ -20,7 +20,8 @@ DocArchitect scans your codebase and automatically generates architecture docume
 - 📊 **Output formats**: Mermaid diagrams in Markdown, Markdown catalogs, JSON model, OpenAPI, Sokrates scope
 - 🗄️ **Data models**: JPA, MongoDB, SQLAlchemy, Django ORM, Entity Framework, Eloquent, Doctrine, SQL migrations
 - 📡 **API detection**: REST, GraphQL, gRPC
-- 📬 **Messaging support**: Kafka, Kafka Streams, RabbitMQ, Celery, Faust, Sidekiq, Avro schemas
+- 📬 **Messaging support**: Kafka, Kafka Streams, RabbitMQ, Celery, Faust, Sidekiq, MassTransit, NServiceBus, Avro schemas
+- 🔀 **Events between services**: Matches senders and receivers across services and repositories, and exports AsyncAPI
 - 🔁 **Change detection**: Notice new dependencies, circular dependencies, database changes and breaking API changes in pull requests
 - 🤖 **AI assistants**: Claude Code and other assistants can ask about the architecture and check their own changes
 - 🐳 **Docker packaged**: Run anywhere without dependencies
@@ -119,7 +120,7 @@ scanners:
   groups:
     - java        # Maven, Gradle, Spring, JAX-RS, JPA, MongoDB, Kafka, RabbitMQ, gRPC
     - python      # pip/Poetry, FastAPI, Flask, SQLAlchemy, Django, Celery, Faust
-    - dotnet      # NuGet, ASP.NET Core, Entity Framework, Kafka, gRPC
+    - dotnet      # NuGet, ASP.NET Core, Entity Framework, Kafka, event buses, gRPC
     - javascript  # npm, Express.js
     - go          # Go modules, HTTP routers, structs, gRPC
     - php         # Composer, Laravel, Symfony, Eloquent, Doctrine
@@ -212,12 +213,15 @@ output:
     # title: "Shop API"   # default: name of the project
     # version: "2.0"      # default: version of the project
     # description: "Public API of the shop"
+  asyncapi:
+    enabled: false        # Messages of each service as AsyncAPI 3.0
+    path: asyncapi        # directory
 ```
 
-Paths under `json` and `openapi` are relative to the output directory.
+Paths under `json`, `openapi` and `asyncapi` are relative to the output directory.
 
 The OpenAPI export has paths, methods, parameters, and the fields of request and response types in Java, C# and Python.
-See [Model and OpenAPI Export](model-export.md) for the structure of both files, and [REST Calls in Diagrams](rest-flows.md) for the generator settings.
+See [Model and OpenAPI Export](model-export.md) for the structure of both files, [Events Between Services](event-map.md) for messages and AsyncAPI, and [REST Calls in Diagrams](rest-flows.md) for the generator settings.
 
 ## Output
 
@@ -243,8 +247,10 @@ docs/architecture/
 │   ├── er-diagram.md              # Entity relationship diagram
 │   └── entity-catalog.md          # Entities and fields
 ├── messaging/
-│   ├── message-flow.md            # Diagram
-│   └── message-catalog.md         # Topics, publishers and subscribers
+│   ├── message-flow.md            # Diagram of services and their events
+│   └── message-catalog.md         # Events, senders and receivers
+├── asyncapi/                      # If output.asyncapi is enabled
+│   └── order-service.yaml         # One file for each service
 └── integration/
     └── sokrates-scope.json        # If the sokrates generator is enabled
 ```
