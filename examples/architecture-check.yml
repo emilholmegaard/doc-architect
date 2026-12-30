@@ -1,0 +1,47 @@
+# Copy to .github/workflows/ to stop pull requests that change the architecture until somebody approves.
+# Approve a change with the label "architecture-approved". See docs/architecture-guard.md.
+name: Architecture
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  architecture:
+    name: Architecture check
+    runs-on: ubuntu-latest
+    env:
+      # Use a fixed tag or digest if you want to choose when scanner updates take effect
+      IMAGE: ghcr.io/emilholmegaard/doc-architect:latest
+      APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'architecture-approved') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # The pull request merged with its target branch, and the target branch itself
+
+      - name: Compare the pull request with its target branch
+        run: |
+          git worktree add --quiet "$RUNNER_TEMP/base" HEAD^1
+          mkdir "$RUNNER_TEMP/out"
+          scan() {
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -v "$1:/workspace:ro" -v "$RUNNER_TEMP/out:/output" "$IMAGE" "${@:2}"
+          }
+
+          scan "$RUNNER_TEMP/base" scan --output /output/base
+
+          code=0
+          scan "$PWD" diff --baseline /output/base/model.json --output /output/changes.md \
+            --fail-on significant || code=$?
+
+          if [ -f "$RUNNER_TEMP/out/changes.md" ]; then
+            cat "$RUNNER_TEMP/out/changes.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$code" = 1 ] && [ "$APPROVED" = true ]; then
+            echo "The architecture changes are approved with a label"
+            exit 0
+          fi
+          exit "$code"

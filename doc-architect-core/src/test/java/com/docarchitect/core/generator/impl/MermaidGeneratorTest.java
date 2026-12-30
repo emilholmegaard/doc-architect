@@ -217,6 +217,32 @@ class MermaidGeneratorTest {
             .contains("-->");
     }
 
+    private static Relationship references(String source, String target, String kind) {
+        return new Relationship(source, target, RelationshipType.DEPENDS_ON, kind, null);
+    }
+
+    @Test
+    void generate_withEntityRelationships_drawsThemOnlyInErDiagram() {
+        List<DataEntity> entities = java.util.stream.Stream.of("User", "Order", "Tag", "Profile")
+            .map(name -> new DataEntity("shop." + name, name, "table",
+                List.of(new DataEntity.Field("user_id", "int", false, null)), null, null)).toList();
+        ArchitectureModel model = new ArchitectureModel("Shop", "1.0", List.of(), List.of(
+            new Component("web", "Web", ComponentType.MODULE, null, null, null, null)), List.of(), List.of(
+            references("shop.User", "Order", "OneToMany relationship"),
+            references("shop.Order", "User", "ManyToOne relationship"),
+            references("shop.Order", "Tag", "ManyToMany relationship"),
+            references("shop.User", "Profile", "OneToOne relationship"),
+            references("shop.Tag", "Profile", "SQLAlchemy relationship"),
+            references("web", "core", "Project reference")), List.of(), List.of(), entities, null, null);
+
+        String diagram = generator.generate(model, DiagramType.ER_DIAGRAM, config).content();
+
+        assertThat(diagram).contains("USER ||--o{ ORDER", "ORDER }o--o{ TAG", "USER ||--|| PROFILE", "TAG }o--|| PROFILE")
+            .contains("USER ||--o{ TAG : \"has\"").doesNotContain("ORDER }o--|| USER");
+        assertThat(generator.generate(model, DiagramType.DEPENDENCY_GRAPH, config).content())
+            .contains("web -.-> core").doesNotContain("Profile");
+    }
+
     @Test
     void generate_erDiagram_withEmptyModel_generatesPlaceholder() {
         ArchitectureModel model = new ArchitectureModel(

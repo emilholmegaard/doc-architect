@@ -1,5 +1,9 @@
 package com.docarchitect.core.generator.impl;
 
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Locale;
+import com.docarchitect.core.util.EntityLookup;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -459,7 +463,9 @@ public class MermaidGenerator implements DiagramGenerator {
             Set<String> addedNodes = new HashSet<>();
             appendComponentNodes(sb, model.components(), addedNodes);
             appendDependencyEdges(sb, model.dependencies(), addedNodes);
-            appendComponentRelationshipEdges(sb, model.relationships());
+            EntityLookup entities = new EntityLookup(model.dataEntities());
+            appendComponentRelationshipEdges(sb, model.relationships().stream()
+                .filter(relationship -> !entities.connectsEntities(relationship)).toList());
         }
 
         sb.append(CODE_BLOCK_END);
@@ -541,7 +547,8 @@ public class MermaidGenerator implements DiagramGenerator {
             appendErPlaceholder(sb);
         } else {
             appendEntityDefinitions(sb, model.dataEntities());
-            appendInferredRelationships(sb, model.dataEntities());
+            Set<Set<String>> connected = appendEntityRelationships(sb, model);
+            appendInferredRelationships(sb, model.dataEntities(), connected);
         }
 
         sb.append(CODE_BLOCK_END);
@@ -620,6 +627,49 @@ public class MermaidGenerator implements DiagramGenerator {
     }
 
     /**
+     * Appends the relationships that scanners found, one line for each pair of entities.
+     *
+     * @param sb the string builder
+     * @param model the architecture model
+     * @return pairs of entity names that have a line
+     */
+    private Set<Set<String>> appendEntityRelationships(StringBuilder sb, ArchitectureModel model) {
+        EntityLookup entities = new EntityLookup(model.dataEntities());
+        Set<Set<String>> connected = new HashSet<>();
+        model.relationships().stream()
+            .filter(entities::connectsEntities)
+            .sorted(Comparator.comparing(relationship -> cardinality(relationship) == null))
+            .forEach(relationship -> {
+                String source = entities.find(relationship.sourceId()).orElseThrow().name();
+                String target = entities.find(relationship.targetId()).orElseThrow().name();
+                if (connected.add(new HashSet<>(Arrays.asList(source, target)))) {
+                    String cardinality = cardinality(relationship);
+                    sb.append("  ").append(sanitizeTableName(source))
+                        .append(' ').append(cardinality != null ? cardinality : "}o--||").append(' ')
+                        .append(sanitizeTableName(target)).append(" : \"references\"\n");
+                }
+            });
+        return connected;
+    }
+
+    /**
+     * Returns the ER notation for a relationship, or null if the scanner didn't determine its kind.
+     */
+    private String cardinality(Relationship relationship) {
+        String kind = String.valueOf(relationship.description()).toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+        if (kind.contains("manytoone") || kind.contains("foreignkey") || kind.contains("belongsto")) {
+            return "}o--||";
+        }
+        if (kind.contains("onetomany") || kind.contains("hasmany")) {
+            return "||--o{";
+        }
+        if (kind.contains("manytomany")) {
+            return "}o--o{";
+        }
+        return kind.contains("onetoone") || kind.contains("hasone") ? "||--||" : null;
+    }
+
+    /**
      * Appends relationships inferred from foreign key naming conventions.
      *
      * <p>Looks for fields ending with "_id" or "Id" and attempts to match them
@@ -627,13 +677,14 @@ public class MermaidGenerator implements DiagramGenerator {
      *
      * @param sb the string builder
      * @param entities list of data entities
+     * @param connected pairs of entity names that already have a line
      */
-    private void appendInferredRelationships(StringBuilder sb, List<DataEntity> entities) {
+    private void appendInferredRelationships(StringBuilder sb, List<DataEntity> entities, Set<Set<String>> connected) {
         for (DataEntity entity : entities) {
             for (DataEntity.Field field : entity.fields()) {
                 if (isForeignKeyField(field)) {
                     String targetEntity = findRelatedEntity(field, entities);
-                    if (targetEntity != null) {
+                    if (targetEntity != null && connected.add(new HashSet<>(Arrays.asList(entity.name(), targetEntity)))) {
                         sb.append("  ").append(sanitizeTableName(targetEntity))
                             .append(" ||--o{ ")
                             .append(sanitizeTableName(entity.name()))

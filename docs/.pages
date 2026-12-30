@@ -6,6 +6,7 @@ nav:
     - Onboarding Guide: onboarding-guide.md
   - User Guides:
     - Docker Usage: docker-usage.md
+    - Architecture Guard: architecture-guard.md
     - Scanner Reference: scanners.md
     - Model and OpenAPI Export: model-export.md
     - Local CI Testing: local-ci-testing.md

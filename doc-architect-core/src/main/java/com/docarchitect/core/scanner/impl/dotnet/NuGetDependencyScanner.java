@@ -3,13 +3,18 @@ package com.docarchitect.core.scanner.impl.dotnet;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.ComponentType;
 import com.docarchitect.core.model.Dependency;
+import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.base.AbstractJacksonScanner;
@@ -93,6 +98,8 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 public class NuGetDependencyScanner extends AbstractJacksonScanner {
 
+    private static final Pattern PROPERTY_REFERENCE = Pattern.compile("\\$\\((\\w+)\\)");
+
     // XML Element Names
     private static final String ITEM_GROUP = "ItemGroup";
     private static final String PACKAGE_REFERENCE = "PackageReference";
@@ -162,7 +169,7 @@ public class NuGetDependencyScanner extends AbstractJacksonScanner {
 
     @Override
     public int getPriority() {
-        return 10;
+        return 15; // After SolutionFileScanner, whose components have more details
     }
 
     @Override
@@ -176,50 +183,50 @@ public class NuGetDependencyScanner extends AbstractJacksonScanner {
 
         List<Dependency> dependencies = new ArrayList<>();
         List<Component> components = new ArrayList<>();
-        String sourceComponentId = IdGenerator.generate("nuget", context.rootPath().getFileName().toString());
+        List<Relationship> relationships = new ArrayList<>();
+        String rootName = context.rootPath().getFileName().toString();
+        String rootId = IdGenerator.generate("nuget", rootName);
 
-        Component dotnetProject = new Component(
-            sourceComponentId,
-            context.rootPath().getFileName().toString(),
-            ComponentType.LIBRARY,
-            DOTNET_PROJECT_TYPE,
-            DOTNET_TECHNOLOGY,
-            null,
-            Map.of()
-        );
-        components.add(dotnetProject);
-
-        context.findFiles(CSPROJ_PATTERN).forEach(file -> {
-            try {
-                parseCsprojFile(file, sourceComponentId, dependencies);
-            } catch (IOException e) {
-                log.warn("Failed to parse .csproj file: {} - {}", file, e.getMessage());
+        List<Path> projectFiles = context.findFiles(CSPROJ_PATTERN).toList();
+        Map<Path, Map<String, String>> centralVersions = new HashMap<>();
+        context.findFiles(PACKAGES_PROPS_PATTERN).forEach(file -> parse(file, () -> {
+            if (projectFiles.isEmpty()) {
+                parseDirectoryPackagesProps(file, rootId, dependencies);
             }
-        });
+            centralVersions.put(file.getParent(), readCentralVersions(file));
+        }));
 
-        context.findFiles(PACKAGES_CONFIG_PATTERN).forEach(file -> {
-            try {
-                parsePackagesConfig(file, sourceComponentId, dependencies);
-            } catch (IOException e) {
-                log.warn("Failed to parse packages.config: {} - {}", file, e.getMessage());
-            }
-        });
+        projectFiles.forEach(file -> parse(file, () -> {
+            String name = projectName(file);
+            components.add(new Component(IdGenerator.generate("dotnet-project", name), name,
+                SolutionFileScanner.determineComponentType(context.rootPath().relativize(file).toString()),
+                DOTNET_PROJECT_TYPE + ": " + name, DOTNET_TECHNOLOGY, file.getParent().toString(), Map.of()));
+            List<Dependency> found = new ArrayList<>();
+            parseCsprojFile(file, name, found);
+            Map<String, String> versions = nearestVersions(file, centralVersions);
+            found.stream()
+                .map(dependency -> UNKNOWN_VERSION.equals(dependency.version())
+                    ? new Dependency(name, GROUP_ID_NUGET, dependency.artifactId(),
+                        versions.getOrDefault(dependency.artifactId(), UNKNOWN_VERSION), SCOPE_COMPILE, true)
+                    : dependency)
+                .forEach(dependencies::add);
+            extractProjectReferences(file, name, relationships);
+        }));
 
-        context.findFiles(BUILD_PROPS_PATTERN).forEach(file -> {
-            try {
-                parseDirectoryBuildProps(file, sourceComponentId, dependencies);
-            } catch (IOException e) {
-                log.warn("Failed to parse Directory.Build.props: {} - {}", file, e.getMessage());
-            }
-        });
+        context.findFiles(PACKAGES_CONFIG_PATTERN).forEach(file -> parse(file, () -> {
+            // The file belongs to the project in the same directory
+            String source = projectFiles.stream().filter(project -> project.getParent().equals(file.getParent()))
+                .findFirst().map(NuGetDependencyScanner::projectName).orElse(rootId);
+            parsePackagesConfig(file, source, dependencies);
+        }));
 
-        context.findFiles(PACKAGES_PROPS_PATTERN).forEach(file -> {
-            try {
-                parseDirectoryPackagesProps(file, sourceComponentId, dependencies);
-            } catch (IOException e) {
-                log.warn("Failed to parse Directory.Packages.props: {} - {}", file, e.getMessage());
-            }
-        });
+        context.findFiles(BUILD_PROPS_PATTERN).forEach(file ->
+            parse(file, () -> parseDirectoryBuildProps(file, rootId, dependencies)));
+
+        if (projectFiles.isEmpty() || dependencies.stream().anyMatch(d -> d.sourceComponentId().equals(rootId))) {
+            components.add(new Component(rootId, rootName, ComponentType.LIBRARY, DOTNET_PROJECT_TYPE,
+                DOTNET_TECHNOLOGY, null, Map.of()));
+        }
 
         log.info("Found {} NuGet dependencies", dependencies.size());
 
@@ -229,9 +236,72 @@ public class NuGetDependencyScanner extends AbstractJacksonScanner {
             List.of(),
             List.of(),
             List.of(),
-            List.of(),
+            relationships,
             List.of()
         );
+    }
+
+    @FunctionalInterface
+    private interface FileParser {
+        void parse() throws IOException;
+    }
+
+    /** Parses one file. A file that can't be read doesn't stop the scan. */
+    private void parse(Path file, FileParser parser) {
+        try {
+            parser.parse();
+        } catch (IOException e) {
+            log.warn("Failed to parse {} - {}", file, e.getMessage());
+        }
+    }
+
+    private static String projectName(Path projectFile) {
+        return projectFile.getFileName().toString().replaceFirst("\\.csproj$", "");
+    }
+
+    /** Returns the versions from the closest Directory.Packages.props above a project, as NuGet does. */
+    private static Map<String, String> nearestVersions(Path projectFile, Map<Path, Map<String, String>> centralVersions) {
+        for (Path directory = projectFile.getParent(); directory != null; directory = directory.getParent()) {
+            if (centralVersions.containsKey(directory)) {
+                return centralVersions.get(directory);
+            }
+        }
+        return Map.of();
+    }
+
+    private Map<String, String> readCentralVersions(Path file) throws IOException {
+        List<Dependency> packages = new ArrayList<>();
+        parseDirectoryPackagesProps(file, "", packages);
+        Map<String, String> properties = new HashMap<>();
+        for (JsonNode group : elements(parseXml(file).get("PropertyGroup"))) {
+            group.properties().forEach(property -> properties.put(property.getKey(), property.getValue().asText()));
+        }
+        Map<String, String> versions = new HashMap<>();
+        for (Dependency dependency : packages) {
+            Matcher property = PROPERTY_REFERENCE.matcher(dependency.version());
+            versions.put(dependency.artifactId(), property.matches()
+                ? properties.getOrDefault(property.group(1), dependency.version()) : dependency.version());
+        }
+        return versions;
+    }
+
+    private void extractProjectReferences(Path file, String projectName, List<Relationship> relationships) throws IOException {
+        for (JsonNode itemGroup : elements(parseXml(file).get(ITEM_GROUP))) {
+            for (JsonNode reference : elements(itemGroup.get("ProjectReference"))) {
+                String path = extractAttribute(reference, INCLUDE);
+                if (path != null) {
+                    String target = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
+                        .replaceFirst("\\.\\w+proj$", "");
+                    relationships.add(new Relationship(projectName, target, RelationshipType.DEPENDS_ON,
+                        "Project reference", DOTNET_TECHNOLOGY));
+                }
+            }
+        }
+    }
+
+    private Iterable<JsonNode> elements(JsonNode node) {
+        JsonNode array = ensureArray(node);
+        return array != null ? array : List.of();
     }
 
     private void parseCsprojFile(Path file, String sourceComponentId, List<Dependency> dependencies) throws IOException {

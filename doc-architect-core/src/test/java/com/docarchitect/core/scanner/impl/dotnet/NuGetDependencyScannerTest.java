@@ -1,5 +1,7 @@
 package com.docarchitect.core.scanner.impl.dotnet;
 
+import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerTestBase;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * Functional tests for {@link NuGetDependencyScanner}.
@@ -276,6 +279,7 @@ class NuGetDependencyScannerTest extends ScannerTestBase {
             <Project>
               <PropertyGroup>
                 <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                <SerilogVersion>4.1.0</SerilogVersion>
               </PropertyGroup>
               <ItemGroup>
                 <PackageVersion Include="MediatR" Version="12.0.1" />
@@ -303,16 +307,18 @@ class NuGetDependencyScannerTest extends ScannerTestBase {
     }
 
     @Test
-    void scan_withCentralPackageManagement_combinesBothSources() throws IOException {
+    void scan_withCentralPackageManagement_reportsReferencedPackagesWithCentralVersions() throws IOException {
         // Given: Both Directory.Packages.props and .csproj files
         createFile("Directory.Packages.props", """
             <Project>
               <PropertyGroup>
                 <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                <SerilogVersion>4.1.0</SerilogVersion>
               </PropertyGroup>
               <ItemGroup>
                 <PackageVersion Include="MediatR" Version="12.0.1" />
                 <PackageVersion Include="FluentValidation" Version="11.9.0" />
+                <PackageVersion Include="Serilog" Version="$(SerilogVersion)" />
               </ItemGroup>
             </Project>
             """);
@@ -328,12 +334,30 @@ class NuGetDependencyScannerTest extends ScannerTestBase {
         // When: Scanner is executed
         ScanResult result = scanner.scan(context);
 
-        // Then: Should extract from both sources
+        // Then: MediatR and FluentValidation have a version, but no project uses them
         assertThat(result.success()).isTrue();
-        assertThat(result.dependencies()).hasSize(3);
-
         assertThat(result.dependencies())
-            .extracting(Dependency::artifactId)
-            .containsExactlyInAnyOrder("MediatR", "FluentValidation", "Serilog");
+            .extracting(Dependency::sourceComponentId, Dependency::artifactId, Dependency::version)
+            .containsExactly(tuple("MyApp", "Serilog", "4.1.0"));
+    }
+
+    @Test
+    void scan_withProjectReferences_recordsInternalDependencies() throws IOException {
+        createFile("src/Web/Web.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk.Web">
+              <ItemGroup>
+                <ProjectReference Include="..\\Core\\Core.csproj" />
+                <PackageReference Include="Serilog" Version="4.1.0" />
+              </ItemGroup>
+            </Project>
+            """);
+        createFile("src/Core/Core.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>");
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.relationships()).extracting(Relationship::sourceId, Relationship::targetId)
+            .containsExactly(tuple("Web", "Core"));
+        assertThat(result.components()).extracting(Component::name).containsExactlyInAnyOrder("Web", "Core");
+        assertThat(result.dependencies()).extracting(Dependency::sourceComponentId).containsExactly("Web");
     }
 }

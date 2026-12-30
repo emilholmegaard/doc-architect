@@ -201,7 +201,9 @@ class UserPublic(UserBase):
         DataEntity user = result.dataEntities().get(0);
         assertThat(user.componentId()).isEqualTo("User");
         assertThat(user.name()).isEqualTo("user"); // table name inferred from class name
-        assertThat(user.fields()).hasSize(2); // id and hashed_password with Field()
+        // SQLModel also creates columns for the fields inherited from UserBase
+        assertThat(user.fields()).extracting(DataEntity.Field::name)
+            .containsExactly("email", "is_active", "id", "hashed_password");
     }
 
     @Test
@@ -480,5 +482,63 @@ class Migration(migrations.Migration):
         // Then: Should skip all Django files gracefully (no ERROR logs)
         assertThat(result.success()).isTrue();
         assertThat(result.dataEntities()).isEmpty();
+    }
+
+    @Test
+    void scan_withRealisticSqlModel_readsMultiLineAndUnquotedDefinitions() throws IOException {
+        createFile("app/models.py", """
+from sqlmodel import Field, Relationship, SQLModel
+
+class User(SQLModel, table=True):
+    id: int = Field(primary_key=True)
+    nickname: str | None = None
+    items: list[Item] = Relationship(back_populates="owner")
+
+class Item(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    owner_id: int = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE"
+    )
+""");
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).flatExtracting(DataEntity::fields).containsExactlyInAnyOrder(
+            new DataEntity.Field("id", "Integer", false, null),
+            new DataEntity.Field("nickname", "String", true, null),
+            new DataEntity.Field("id", "Integer", false, null),
+            new DataEntity.Field("owner_id", "Integer", false, null));
+        assertThat(result.relationships()).extracting(rel -> rel.sourceId() + ">" + rel.targetId())
+            .containsExactlyInAnyOrder("User>Item", "Item>User");
+    }
+
+    @Test
+    void scan_withClassicForeignKeyAndMixin_linksTablesByClassName() throws IOException {
+        createFile("app/mixins.py", """
+from sqlalchemy import Column, DateTime
+
+class Timestamps:
+    created_at = Column(DateTime, nullable=False)
+""");
+        createFile("app/models.py", """
+from sqlalchemy import Column, ForeignKey, Integer
+
+class Customer(Base):
+    __tablename__ = "customers"
+    id = Column(Integer, primary_key=True)
+
+class Order(Timestamps, Base):
+    __tablename__ = "orders"
+    id = Column(Integer, primary_key=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
+""");
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.relationships()).extracting(rel -> rel.sourceId() + ">" + rel.targetId())
+            .containsExactly("Order>Customer");
+        assertThat(result.dataEntities()).filteredOn(entity -> entity.name().equals("orders")).singleElement()
+            .satisfies(orders -> assertThat(orders.fields()).extracting(DataEntity.Field::name)
+                .containsExactly("created_at", "id", "customer_id"));
     }
 }

@@ -2,6 +2,7 @@ package com.docarchitect.cli;
 
 import com.docarchitect.core.diff.DiffReport;
 import com.docarchitect.core.diff.ModelChange;
+import com.docarchitect.core.diff.ModelChange.Severity;
 import com.docarchitect.core.diff.ModelDiff;
 import com.docarchitect.core.export.ModelJson;
 import com.docarchitect.core.model.ArchitectureModel;
@@ -19,8 +20,9 @@ import java.util.concurrent.Callable;
 /**
  * Command to compare the architecture with a baseline, for example in CI.
  *
- * <p>Exit codes: 0 for success, 1 for breaking changes with {@code --fail-on-breaking-changes},
- * and 2 for errors, so a pipeline can tell the last two apart.
+ * <p>Exit codes: 0 for success, 1 for changes that {@code --fail-on} doesn't allow, and 2 for errors,
+ * so a pipeline can tell the last two apart. A failed scanner is an error, because its findings are
+ * missing from the comparison.
  */
 @Command(
     name = "diff",
@@ -47,8 +49,12 @@ public class DiffCommand implements Callable<Integer> {
     @Option(names = {"-o", "--output"}, description = "Write the Markdown report to this file instead of the terminal")
     private Path outputFile;
 
+    @Option(names = {"--fail-on"}, paramLabel = "<severity>",
+        description = "Exit with code 1 if there are changes of this severity or higher: minor, significant or breaking")
+    private Severity failOn;
+
     @Option(names = {"--fail-on-breaking-changes", "--fail-on-breaking"},
-        description = "Exit with code 1 if there are breaking changes")
+        description = "Same as --fail-on breaking")
     private boolean failOnBreaking;
 
     @Override
@@ -67,9 +73,11 @@ public class DiffCommand implements Callable<Integer> {
                 System.out.print(report);
             }
 
-            long breaking = changes.stream().filter(ModelChange::breaking).count();
-            if (failOnBreaking && breaking > 0) {
-                System.err.println("✗ Breaking changes: " + breaking);
+            Severity limit = failOn == null && failOnBreaking ? Severity.BREAKING : failOn;
+            long notAllowed = changes.stream()
+                .filter(change -> limit != null && change.severity().compareTo(limit) >= 0).count();
+            if (notAllowed > 0) {
+                System.err.println("✗ Changes that need approval: " + notAllowed);
                 return 1;
             }
             return 0;
@@ -86,7 +94,11 @@ public class DiffCommand implements Callable<Integer> {
         }
         // Progress goes to standard error, so standard output only has the report
         ProjectScanner scanner = new ProjectScanner(projectPath, System.err);
-        return scanner.scan(scanner.loadConfig(configPath));
+        ArchitectureModel model = scanner.scan(scanner.loadConfig(configPath));
+        if (!scanner.failures().isEmpty()) {
+            throw new IllegalStateException("the scan is incomplete. " + String.join(". ", scanner.failures()));
+        }
+        return model;
     }
 
     private static ArchitectureModel read(Path file) throws Exception {

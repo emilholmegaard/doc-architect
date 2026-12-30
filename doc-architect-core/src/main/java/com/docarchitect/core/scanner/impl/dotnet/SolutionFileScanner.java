@@ -10,10 +10,12 @@ import com.docarchitect.core.util.IdGenerator;
 import com.docarchitect.core.util.Technologies;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -148,6 +150,7 @@ public class SolutionFileScanner extends AbstractRegexScanner {
                                    List<Component> components, Set<String> processedProjects) throws IOException {
         String content = readFileContent(slnFile);
 
+        Set<Path> projects = context.findFiles("**/*.csproj").map(Path::normalize).collect(Collectors.toSet());
         Matcher matcher = PROJECT_PATTERN.matcher(content);
 
         while (matcher.find()) {
@@ -157,6 +160,12 @@ public class SolutionFileScanner extends AbstractRegexScanner {
 
             // Skip solution folders (they're not real projects)
             if (projectPath.endsWith(".sln")) {
+                continue;
+            }
+
+            // Skip projects that the scan leaves out, such as test projects
+            Path projectFile = slnFile.getParent().resolve(projectPath.replace('\\', '/')).normalize();
+            if (Files.exists(projectFile) && projectPath.endsWith(".csproj") && !projects.contains(projectFile)) {
                 continue;
             }
 
@@ -179,7 +188,7 @@ public class SolutionFileScanner extends AbstractRegexScanner {
                 componentType,
                 ".NET project: " + projectName,
                 TECHNOLOGY,
-                slnFile.getParent().resolve(projectPath).getParent().toString(),
+                projectFile.getParent().toString(),
                 metadata
             );
 
@@ -196,7 +205,7 @@ public class SolutionFileScanner extends AbstractRegexScanner {
      * @param projectPath relative path to project file
      * @return component type
      */
-    private ComponentType determineComponentType(String projectPath) {
+    static ComponentType determineComponentType(String projectPath) {
         String lowerPath = projectPath.toLowerCase();
 
         // Web projects

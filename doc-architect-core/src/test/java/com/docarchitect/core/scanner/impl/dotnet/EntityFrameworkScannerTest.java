@@ -575,4 +575,35 @@ public class Comment
             .extracting(DataEntity::name)
             .contains("Blogs", "Posts", "Comments");
     }
+
+    @Test
+    void scan_withBaseClassAndNullableNavigation_findsKeyAndRelationships() throws IOException {
+        createFile("Entities/BaseEntity.cs", """
+            public abstract class BaseEntity
+            {
+                public virtual int Id { get; protected set; }
+            }
+            """);
+        createFile("Entities/Brand.cs", """
+            public class Brand : BaseEntity
+            {
+                public string Name { get; private set; }
+                public IReadOnlyCollection<Product> Products { get; private set; }
+            }
+            """);
+        createFile("Entities/Product.cs", """
+            public class Product : BaseEntity
+            {
+                public int BrandId { get; private set; }
+                public Brand? Brand { get; private set; }
+            }
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).hasSize(2)
+            .allSatisfy(entity -> assertThat(entity.primaryKey()).isEqualTo("Id"));
+        assertThat(result.relationships()).extracting(rel -> rel.sourceId() + ">" + rel.targetId())
+            .containsExactlyInAnyOrder("Brand>Product", "Product>Brand");
+    }
 }

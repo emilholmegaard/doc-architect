@@ -1,9 +1,15 @@
 package com.docarchitect.core.diff;
 
 import com.docarchitect.core.diff.ModelChange.Kind;
+import com.docarchitect.core.diff.ModelChange.Severity;
 import com.docarchitect.core.model.ArchitectureModel;
+import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.DataEntity;
+import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
+import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.RelationshipType;
+import com.docarchitect.core.util.EntityLookup;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,21 +20,34 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
  * Compares two architecture models.
  *
- * <p>These changes count as breaking: removed components, API endpoints, data entities, fields and
- * message flows, and changed request, response, authentication, field and message types.
- * Dependency changes are reported but never count as breaking.
+ * <p>Changes that consumers may not survive are {@link Severity#BREAKING}, such as removed
+ * endpoints, tables and columns. Changes to the structure of the system are
+ * {@link Severity#SIGNIFICANT}, such as new libraries, new dependencies between components, new
+ * tables and circular dependencies. Everything else is {@link Severity#MINOR}.
  */
 public final class ModelDiff {
 
     private static final Set<String> REST_BROKERS = Set.of("rest-event", "restful-crud");
+    private static final Pattern MAJOR_VERSION = Pattern.compile("^[^\\d$]*(\\d+)");
 
-    private ModelDiff() {
-        // Utility class
+    private final Map<String, String> names = new LinkedHashMap<>();
+    private final List<ModelChange> changes = new ArrayList<>();
+    private final ArchitectureModel baseline;
+    private final ArchitectureModel current;
+
+    private ModelDiff(ArchitectureModel baseline, ArchitectureModel current) {
+        this.baseline = baseline;
+        this.current = current;
+        baseline.components().forEach(component -> names.put(component.id(), component.name()));
+        current.components().forEach(component -> names.put(component.id(), component.name()));
     }
 
     /**
@@ -39,40 +58,126 @@ public final class ModelDiff {
      * @return changes grouped by category
      */
     public static List<ModelChange> compare(ArchitectureModel baseline, ArchitectureModel current) {
-        List<ModelChange> changes = new ArrayList<>();
-        Map<String, String> names = new LinkedHashMap<>();
-        baseline.components().forEach(component -> names.put(component.id(), component.name()));
-        current.components().forEach(component -> names.put(component.id(), component.name()));
-        Function<String, String> name = id -> id == null ? "unknown" : names.getOrDefault(id, id);
+        ModelDiff diff = new ModelDiff(baseline, current);
+        diff.compareComponents();
+        diff.compareRelationships();
+        diff.compareEndpoints();
+        diff.compareEntities();
+        diff.compareMessageFlows();
+        diff.compareDependencies();
+        return diff.changes;
+    }
 
-        compare("Component", baseline.components(), current.components(), true, changes,
-            component -> component.id(),
-            component -> component.name(),
-            (before, after) -> describe(property("type", before.type(), after.type(), false),
-                property("technology", before.technology(), after.technology(), false)));
-        compare("API endpoint", baseline.apiEndpoints(), current.apiEndpoints(), true, changes,
+    private void compareComponents() {
+        // Classes such as Spring services come and go. Projects and services are the structure.
+        Predicate<Component> isClass = component -> component.metadata().containsKey("fullyQualifiedName");
+        compare("Component", baseline.components(), current.components(),
+            component -> isClass.test(component) ? Severity.MINOR : Severity.SIGNIFICANT,
+            component -> isClass.test(component) ? Severity.MINOR : Severity.BREAKING,
+            Component::id, Component::name,
+            (before, after) -> describe(
+                property("type", before.type(), after.type(), Severity.MINOR),
+                property("technology", before.technology(), after.technology(), Severity.SIGNIFICANT)));
+    }
+
+    private void compareRelationships() {
+        compareRelationships("Internal dependency",
+            relationship -> relationship.type() != RelationshipType.CALLS);
+        compareRelationships("Service call", relationship -> relationship.type() == RelationshipType.CALLS);
+
+        List<Set<String>> knownCycles = new DependencyCycles(componentRelationships(baseline)).groups();
+        DependencyCycles cycles = new DependencyCycles(componentRelationships(current));
+        for (Set<String> group : cycles.groups()) {
+            if (knownCycles.stream().noneMatch(known -> known.containsAll(group))) {
+                String path = cycles.path(group).stream().map(this::name).collect(Collectors.joining(" → "));
+                changes.add(new ModelChange(Kind.ADDED, "Circular dependency", path, "", Severity.SIGNIFICANT));
+            }
+        }
+    }
+
+    private void compareRelationships(String category, Predicate<Relationship> filter) {
+        compare(category,
+            componentRelationships(baseline).stream().filter(filter).toList(),
+            componentRelationships(current).stream().filter(filter).toList(),
+            relationship -> Severity.SIGNIFICANT, relationship -> Severity.SIGNIFICANT,
+            relationship -> relationship.sourceId() + " " + relationship.targetId(),
+            relationship -> name(relationship.sourceId()) + " → " + name(relationship.targetId()),
+            (before, after) -> describe(
+                property("technology", before.technology(), after.technology(), Severity.MINOR)));
+    }
+
+    private void compareEndpoints() {
+        compare("API endpoint", baseline.apiEndpoints(), current.apiEndpoints(),
+            endpoint -> Severity.MINOR, endpoint -> Severity.BREAKING,
             endpoint -> endpoint.componentId() + " " + endpoint.type() + " " + endpoint.method() + " " + endpoint.path(),
             endpoint -> (endpoint.method() == null ? endpoint.type() : endpoint.method()) + " " + endpoint.path()
-                + " (" + name.apply(endpoint.componentId()) + ")",
-            (before, after) -> describe(property("request", before.requestSchema(), after.requestSchema(), true),
-                property("response", before.responseSchema(), after.responseSchema(), true),
-                property("authentication", before.authentication(), after.authentication(), true)));
-        compare("Data entity", baseline.dataEntities(), current.dataEntities(), true, changes,
-            entity -> entity.componentId() + " " + entity.name(),
-            DataEntity::name,
-            ModelDiff::compareFields);
-        compare("Message flow", asynchronousFlows(baseline), asynchronousFlows(current), true, changes,
+                + " (" + name(endpoint.componentId()) + ")",
+            (before, after) -> describe(
+                property("request", before.requestSchema(), after.requestSchema(), Severity.BREAKING),
+                property("response", before.responseSchema(), after.responseSchema(), Severity.BREAKING),
+                property("authentication", before.authentication(), after.authentication(), Severity.BREAKING)));
+    }
+
+    private void compareEntities() {
+        compare("Data entity", baseline.dataEntities(), current.dataEntities(),
+            entity -> Severity.SIGNIFICANT, entity -> Severity.BREAKING,
+            entity -> entity.componentId() + " " + entity.name(), DataEntity::name, ModelDiff::compareEntity);
+        compare("Entity relationship", entityRelationships(baseline), entityRelationships(current),
+            relationship -> Severity.SIGNIFICANT, relationship -> Severity.SIGNIFICANT,
+            relationship -> relationship.sourceId() + " " + relationship.targetId(),
+            relationship -> simpleName(relationship.sourceId()) + " → " + simpleName(relationship.targetId()),
+            (before, after) -> describe(
+                property("kind", before.description(), after.description(), Severity.SIGNIFICANT)));
+    }
+
+    private void compareMessageFlows() {
+        compare("Message flow", asynchronousFlows(baseline), asynchronousFlows(current),
+            flow -> Severity.SIGNIFICANT, flow -> Severity.BREAKING,
             flow -> flow.topic() + " " + flow.broker() + " " + flow.publisherComponentId() + " " + flow.subscriberComponentId(),
-            flow -> flow.topic() + " (" + name.apply(flow.publisherComponentId()) + " → "
-                + name.apply(flow.subscriberComponentId()) + ")",
-            (before, after) -> describe(property("message type", before.messageType(), after.messageType(), true)));
-        compare("Dependency", baseline.dependencies(), current.dependencies(), false, changes,
+            flow -> flow.topic() + " (" + name(flow.publisherComponentId()) + " → "
+                + name(flow.subscriberComponentId()) + ")",
+            (before, after) -> describe(
+                property("message type", before.messageType(), after.messageType(), Severity.BREAKING)));
+    }
+
+    private void compareDependencies() {
+        Function<Dependency, Severity> severity = dependency ->
+            "test".equals(dependency.scope()) ? Severity.MINOR : Severity.SIGNIFICANT;
+        compare("External dependency", baseline.dependencies(), current.dependencies(), severity, severity,
             dependency -> dependency.sourceComponentId() + " " + dependency.groupId() + ":" + dependency.artifactId(),
             dependency -> dependency.groupId() + ":" + dependency.artifactId()
-                + " (" + name.apply(dependency.sourceComponentId()) + ")",
-            (before, after) -> describe(property("version", before.version(), after.version(), false),
-                property("scope", before.scope(), after.scope(), false)));
-        return changes;
+                + " (" + name(dependency.sourceComponentId()) + ")",
+            (before, after) -> describe(
+                property("version", before.version(), after.version(),
+                    isMajorChange(before.version(), after.version()) ? severity.apply(after) : Severity.MINOR),
+                property("scope", before.scope(), after.scope(), Severity.MINOR)));
+    }
+
+    private static boolean isMajorChange(String before, String after) {
+        if (before == null || after == null) {
+            return false;
+        }
+        Matcher oldVersion = MAJOR_VERSION.matcher(before);
+        Matcher newVersion = MAJOR_VERSION.matcher(after);
+        return oldVersion.find() && newVersion.find() && !oldVersion.group(1).equals(newVersion.group(1));
+    }
+
+    private String name(String id) {
+        return id == null ? "unknown" : names.getOrDefault(id, id);
+    }
+
+    private static String simpleName(String className) {
+        return className.substring(className.lastIndexOf('.') + 1);
+    }
+
+    private static List<Relationship> componentRelationships(ArchitectureModel model) {
+        EntityLookup entities = new EntityLookup(model.dataEntities());
+        return model.relationships().stream().filter(relationship -> !entities.connectsEntities(relationship)).toList();
+    }
+
+    private static List<Relationship> entityRelationships(ArchitectureModel model) {
+        EntityLookup entities = new EntityLookup(model.dataEntities());
+        return model.relationships().stream().filter(entities::connectsEntities).toList();
     }
 
     /** Leaves out flows derived from REST endpoints, because the endpoints are compared themselves. */
@@ -80,10 +185,10 @@ public final class ModelDiff {
         return model.messageFlows().stream().filter(flow -> !REST_BROKERS.contains(String.valueOf(flow.broker()))).toList();
     }
 
-    private record Detail(String text, boolean breaking) {}
+    private record Detail(String text, Severity severity) {}
 
-    private static <T> void compare(
-        String category, List<T> before, List<T> after, boolean removalIsBreaking, List<ModelChange> changes,
+    private <T> void compare(
+        String category, List<T> before, List<T> after, Function<T, Severity> whenAdded, Function<T, Severity> whenRemoved,
         Function<T, String> key, Function<T, String> subject, BiFunction<T, T, List<Detail>> compareProperties
     ) {
         Map<String, T> oldItems = index(before, key);
@@ -91,19 +196,19 @@ public final class ModelDiff {
         oldItems.forEach((id, oldItem) -> {
             T newItem = newItems.get(id);
             if (newItem == null) {
-                changes.add(new ModelChange(Kind.REMOVED, category, subject.apply(oldItem), "", removalIsBreaking));
+                changes.add(new ModelChange(Kind.REMOVED, category, subject.apply(oldItem), "", whenRemoved.apply(oldItem)));
                 return;
             }
             List<Detail> details = compareProperties.apply(oldItem, newItem);
             if (!details.isEmpty()) {
                 changes.add(new ModelChange(Kind.CHANGED, category, subject.apply(newItem),
                     details.stream().map(Detail::text).collect(Collectors.joining("; ")),
-                    details.stream().anyMatch(Detail::breaking)));
+                    details.stream().map(Detail::severity).max(Severity::compareTo).orElseThrow()));
             }
         });
         newItems.forEach((id, newItem) -> {
             if (!oldItems.containsKey(id)) {
-                changes.add(new ModelChange(Kind.ADDED, category, subject.apply(newItem), "", false));
+                changes.add(new ModelChange(Kind.ADDED, category, subject.apply(newItem), "", whenAdded.apply(newItem)));
             }
         });
     }
@@ -112,27 +217,43 @@ public final class ModelDiff {
         return items.stream().collect(Collectors.toMap(key, item -> item, (first, second) -> first, TreeMap::new));
     }
 
-    private static List<Detail> compareFields(DataEntity before, DataEntity after) {
-        List<Detail> details = new ArrayList<>();
+    private static List<Detail> compareEntity(DataEntity before, DataEntity after) {
+        List<Detail> details = describe(
+            property("primary key", before.primaryKey(), after.primaryKey(), Severity.BREAKING),
+            property("kind", before.type(), after.type(), Severity.BREAKING));
         Map<String, DataEntity.Field> oldFields = index(before.fields(), DataEntity.Field::name);
         Map<String, DataEntity.Field> newFields = index(after.fields(), DataEntity.Field::name);
         oldFields.forEach((fieldName, field) -> {
             DataEntity.Field newField = newFields.get(fieldName);
             if (newField == null) {
-                details.add(new Detail("removed field " + fieldName, true));
-            } else {
-                details.addAll(describe(
-                    property("type of " + fieldName, field.dataType(), newField.dataType(), true)));
+                details.add(new Detail("removed field " + fieldName, Severity.BREAKING));
+                return;
+            }
+            details.addAll(describe(
+                property("type of " + fieldName, field.dataType(), newField.dataType(), Severity.BREAKING)));
+            if (field.nullable() != newField.nullable()) {
+                details.add(newField.nullable()
+                    ? new Detail(fieldName + " is now optional", Severity.SIGNIFICANT)
+                    : new Detail(fieldName + " is now required", Severity.BREAKING));
             }
         });
-        newFields.keySet().stream()
-            .filter(fieldName -> !oldFields.containsKey(fieldName))
-            .forEach(fieldName -> details.add(new Detail("added field " + fieldName, false)));
+        newFields.forEach((fieldName, field) -> {
+            if (!oldFields.containsKey(fieldName)) {
+                details.add(field.nullable()
+                    ? new Detail("added field " + fieldName, Severity.MINOR)
+                    : new Detail("added required field " + fieldName, Severity.SIGNIFICANT));
+            }
+        });
         return details;
     }
 
-    private static Detail property(String name, Object before, Object after, boolean breaking) {
-        return Objects.equals(before, after) ? null : new Detail(name + ": " + before + " → " + after, breaking);
+    private static Detail property(String name, Object before, Object after, Severity severity) {
+        return Objects.equals(before, after) ? null
+            : new Detail(name + ": " + orNone(before) + " → " + orNone(after), severity);
+    }
+
+    private static String orNone(Object value) {
+        return value == null ? "none" : value.toString();
     }
 
     private static List<Detail> describe(Detail... details) {

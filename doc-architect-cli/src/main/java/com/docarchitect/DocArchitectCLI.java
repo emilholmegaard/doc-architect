@@ -136,6 +136,7 @@ public class DocArchitectCLI implements Runnable {
         DocArchitectCLI cli = new DocArchitectCLI();
         PrintStream standardOut = System.out;
         CommandLine commandLine = new CommandLine(cli);
+        commandLine.setCaseInsensitiveEnumValuesAllowed(true);
         commandLine.setExecutionStrategy(parseResult -> {
             cli.configureLogging();
             if (cli.quiet) {

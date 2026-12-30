@@ -1,5 +1,6 @@
 package com.docarchitect.core.scanner.impl.java;
 
+import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.scanner.ScanContext;
@@ -8,7 +9,6 @@ import com.docarchitect.core.scanner.ScanStatistics;
 import com.docarchitect.core.scanner.base.AbstractJavaParserScanner;
 import com.docarchitect.core.scanner.base.FallbackParsingStrategy;
 import com.docarchitect.core.scanner.base.RegexPatterns;
-import com.docarchitect.core.util.IdGenerator;
 import com.docarchitect.core.util.Technologies;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
@@ -18,6 +18,7 @@ import com.github.javaparser.ast.expr.MethodCallExpr;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -69,6 +70,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
     private static final String DISPLAY_NAME = "Java HTTP Client Scanner";
     private static final String JAVA_FILE_PATTERN = "**/*.java";
     private static final int DEFAULT_PRIORITY = 60;
+    private static final Set<String> BUILD_TOOLS = Set.of("maven", "gradle");
 
     private static final String FEIGN_CLIENT_ANNOTATION = "FeignClient";
     private static final String NAME_ATTRIBUTE = "name";
@@ -232,11 +234,13 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
 
             statsBuilder.incrementFilesScanned();
 
+            String module = findModule(javaFile, context);
+
             // Use three-tier parsing with fallback
             FileParseResult<Relationship> result = parseWithFallback(
                 javaFile,
-                cu -> extractRelationshipsFromAST(cu, processedRelationships),
-                createFallbackStrategy(processedRelationships),
+                cu -> extractRelationshipsFromAST(cu, module, processedRelationships),
+                createFallbackStrategy(module, processedRelationships),
                 statsBuilder
             );
 
@@ -264,6 +268,21 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
     }
 
     /**
+     * Finds the Maven or Gradle module that contains a file.
+     *
+     * @return component ID of the innermost module, or null if there is none
+     */
+    private static String findModule(Path file, ScanContext context) {
+        return context.previousResults().values().stream()
+            .flatMap(result -> result.components().stream())
+            .filter(component -> BUILD_TOOLS.contains(component.technology()))
+            .filter(component -> component.repository() != null && file.startsWith(component.repository()))
+            .max(Comparator.comparingInt(component -> component.repository().length()))
+            .map(Component::id)
+            .orElse(null);
+    }
+
+    /**
      * Extracts relationships from a parsed CompilationUnit using AST analysis.
      * This is the Tier 1 (HIGH confidence) parsing strategy.
      *
@@ -271,12 +290,13 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
      * @param processedRelationships set of already processed relationship keys
      * @return list of discovered relationships
      */
-    private List<Relationship> extractRelationshipsFromAST(CompilationUnit cu, Set<String> processedRelationships) {
+    private List<Relationship> extractRelationshipsFromAST(CompilationUnit cu, String module, Set<String> processedRelationships) {
         List<Relationship> relationships = new ArrayList<>();
 
         // Extract source component ID from package/class name
         String packageName = getPackageName(cu);
-        String sourceComponentId = packageName.isEmpty() ? "default" : packageName.split("\\.")[0];
+        String sourceComponentId = module != null ? module
+                : packageName.isEmpty() ? "default" : packageName.split("\\.")[0];
 
         // Find Feign client relationships
         extractFeignClientRelationships(cu, sourceComponentId, relationships, processedRelationships);
@@ -302,7 +322,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
      * @param processedRelationships set of already processed relationship keys
      * @return fallback parsing strategy
      */
-    private FallbackParsingStrategy<Relationship> createFallbackStrategy(Set<String> processedRelationships) {
+    private FallbackParsingStrategy<Relationship> createFallbackStrategy(String module, Set<String> processedRelationships) {
         return (file, content) -> {
             List<Relationship> relationships = new ArrayList<>();
 
@@ -315,13 +335,14 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
 
             // Extract package using shared utility
             String packageName = RegexPatterns.extractPackageName(content);
-            String sourceComponentId = packageName.isEmpty() ? "default" : packageName.split("\\.")[0];
+            String sourceComponentId = module != null ? module
+                : packageName.isEmpty() ? "default" : packageName.split("\\.")[0];
 
             // Extract FeignClient relationships
             Matcher feignMatcher = FEIGN_CLIENT_PATTERN.matcher(content);
             while (feignMatcher.find()) {
                 String serviceName = feignMatcher.group(1);
-                String targetComponentId = IdGenerator.generate(serviceName);
+                String targetComponentId = serviceName;
                 addRelationship(
                     sourceComponentId,
                     targetComponentId,
@@ -338,7 +359,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
                 String url = restTemplateMatcher.group(1);
                 String targetService = extractServiceNameFromUrl(url);
                 if (targetService != null && !targetService.isEmpty()) {
-                    String targetComponentId = IdGenerator.generate(targetService);
+                    String targetComponentId = targetService;
                     addRelationship(
                         sourceComponentId,
                         targetComponentId,
@@ -356,7 +377,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
                 String url = webClientMatcher.group(1);
                 String targetService = extractServiceNameFromUrl(url);
                 if (targetService != null && !targetService.isEmpty()) {
-                    String targetComponentId = IdGenerator.generate(targetService);
+                    String targetComponentId = targetService;
                     addRelationship(
                         sourceComponentId,
                         targetComponentId,
@@ -375,7 +396,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
 
     /**
      * Extracts HTTP client relationships from a single Java file.
-     * @deprecated Use {@link #extractRelationshipsFromAST(CompilationUnit, Set)} instead
+     * @deprecated Use {@link #extractRelationshipsFromAST(CompilationUnit, String, Set)} instead
      *
      * @param javaFile path to Java file
      * @param relationships list to add discovered relationships
@@ -454,7 +475,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
             }
 
             if (targetService != null && !targetService.isEmpty()) {
-                String targetComponentId = IdGenerator.generate(targetService);
+                String targetComponentId = targetService;
                 addRelationship(
                     sourceComponentId,
                     targetComponentId,
@@ -503,7 +524,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
             String targetService = extractServiceNameFromUrl(urlArgument);
 
             if (targetService != null && !targetService.isEmpty()) {
-                String targetComponentId = IdGenerator.generate(targetService);
+                String targetComponentId = targetService;
                 addRelationship(
                     sourceComponentId,
                     targetComponentId,
@@ -552,7 +573,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
             String targetService = extractServiceNameFromUrl(urlArgument);
 
             if (targetService != null && !targetService.isEmpty()) {
-                String targetComponentId = IdGenerator.generate(targetService);
+                String targetComponentId = targetService;
                 addRelationship(
                     sourceComponentId,
                     targetComponentId,

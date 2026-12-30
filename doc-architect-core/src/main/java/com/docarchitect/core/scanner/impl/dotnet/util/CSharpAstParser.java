@@ -303,7 +303,7 @@ public class CSharpAstParser {
 
         // Pattern to match: public class ClassName : BaseClass (including partial classes)
         Pattern classPattern = Pattern.compile(
-            "public\\s+(?:partial\\s+)?class\\s+(\\w+)(?:\\s*:\\s*(\\w+))?",
+            "public\\s+(?:(?:abstract|sealed|partial)\\s+)*class\\s+(\\w+)(?:<[^>{]*>)?(?:\\s*\\([^)]*\\))?(?:\\s*:\\s*(\\w+))?",
             Pattern.MULTILINE
         );
 
@@ -367,9 +367,12 @@ public class CSharpAstParser {
         String[] lines = classBody.split("\n");
         List<DotNetAst.Attribute> currentAttributes = new ArrayList<>();
 
+        // Read-only collections are included, because they are how domain models expose child entities
         Pattern propPattern = Pattern.compile(
-            "public\\s+(\\w+(?:<[^>]+>)?)\\s+(\\w+)\\s*\\{[^}]*get;[^}]*set;[^}]*\\}",
-            Pattern.DOTALL
+            "public\\s+(?:(?:virtual|override|required|new)\\s+)*(?:"
+                + "([\\w.]+(?:<[^>]+>)?(?:\\[\\])?\\??)\\s+(\\w+)\\s*\\{[^}]*get;[^}]*(?:set|init);[^}]*\\}"
+                + "|((?:IEnumerable|IReadOnlyCollection|IReadOnlyList|ICollection|IList|List)<[^>]+>\\??)\\s+(\\w+)"
+                + "\\s*(?:=>|\\{\\s*get;\\s*\\}))"
         );
 
         for (int i = 0; i < lines.length; i++) {
@@ -392,8 +395,9 @@ public class CSharpAstParser {
             // Check if line contains a property declaration
             Matcher propMatcher = propPattern.matcher(line);
             if (propMatcher.find()) {
-                String type = propMatcher.group(1);
-                String name = propMatcher.group(2);
+                boolean isReadOnlyCollection = propMatcher.group(1) == null;
+                String type = propMatcher.group(isReadOnlyCollection ? 3 : 1);
+                String name = propMatcher.group(isReadOnlyCollection ? 4 : 2);
                 properties.add(new DotNetAst.Property(name, type, true, true, new ArrayList<>(currentAttributes)));
                 currentAttributes.clear();
             } else if (!line.isEmpty() && !line.startsWith("//") && !line.startsWith("/*")) {

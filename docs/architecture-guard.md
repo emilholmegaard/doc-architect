@@ -1,0 +1,68 @@
+---
+id: architecture-guard
+title: Architecture Guard
+description: Notice changes to dependencies, database models and APIs before they are merged
+tags:
+  - ci
+  - diff
+  - architecture
+---
+
+# Architecture Guard
+
+A pull request can change the architecture without anybody noticing, especially if it is large or written by an AI.
+`doc-architect diff` compares two versions of a project and lists what changed in its structure.
+
+## What it notices
+
+| Severity | Changes |
+|----------|---------|
+| Breaking | Removed projects, endpoints, tables, columns and message flows. Changed column types, primary keys, request, response and message types. Columns that become required |
+| Significant | New or removed internal dependencies, service calls, external dependencies and foreign keys. New circular dependencies. Major version updates. New projects, tables, message flows and required columns. Columns that become optional |
+| Minor | New endpoints and optional columns, minor version updates, test dependencies, and classes such as Spring services |
+
+`--fail-on significant` makes the command fail if there are changes of that severity or higher.
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | No changes at the chosen severity |
+| 1 | Changes that need approval |
+| 2 | The comparison isn't reliable, for example because a build file can't be read |
+
+## In pull requests
+
+Copy [architecture-check.yml](https://github.com/emilholmegaard/doc-architect/blob/main/examples/architecture-check.yml)
+to `.github/workflows/`, and make the check required in the branch protection rules.
+
+The workflow scans the target branch and the pull request, and shows the report in the run's summary.
+There is no saved baseline that can become outdated or be changed in the same pull request.
+
+If a change is intended, add the label `architecture-approved`. Anyone who can add labels can approve,
+so an AI agent shouldn't have that permission. Also protect `.github/workflows/` and `docarchitect.yaml` with
+[CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners),
+because a pull request can change the check itself.
+
+## Before a commit
+
+Save a model, make the changes, and compare:
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/workspace" \
+  ghcr.io/emilholmegaard/doc-architect:latest scan
+```
+
+```bash
+docker run --rm -v "$(pwd):/workspace:ro" \
+  ghcr.io/emilholmegaard/doc-architect:latest diff --baseline docs/architecture/model.json
+```
+
+Create both models with the same version of DocArchitect and in the same way. A newer version can find more, which
+looks like a change. In Docker, Python projects are named after the mounted directory.
+
+## Limits
+
+- Dependencies between classes or packages inside one project are only found for PHP. Elsewhere, internal
+  dependencies are between Maven modules, Gradle projects, .NET projects, npm packages and Go modules.
+- Build files are read as text and not executed, so dependencies that a build script calculates are missing.
+- Service calls are found in Java, from Feign clients, `RestTemplate` and `WebClient`.
+- The configuration is part of the scan. If somebody excludes a scanner, its findings are reported as removed.

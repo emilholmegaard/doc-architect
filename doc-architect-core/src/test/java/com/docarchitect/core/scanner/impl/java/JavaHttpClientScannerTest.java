@@ -1,5 +1,10 @@
 package com.docarchitect.core.scanner.impl.java;
 
+import java.util.Map;
+import java.util.List;
+import com.docarchitect.core.scanner.ScanContext;
+import com.docarchitect.core.model.ComponentType;
+import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.scanner.ScanResult;
@@ -657,5 +662,23 @@ class JavaHttpClientScannerTest extends ScannerTestBase {
         assertThat(result.relationships())
             .extracting(Relationship::type)
             .containsOnly(RelationshipType.CALLS);
+    }
+
+    @Test
+    void scan_withKnownModule_usesModuleAndServiceName() throws IOException {
+        createFile("orders/src/main/java/shop/PaymentClient.java", """
+            package shop;
+            @FeignClient(name = "payment-service")
+            public interface PaymentClient {}
+            """);
+        Component module = new Component("orders-id", "orders", ComponentType.SERVICE, null, "maven",
+            tempDir.resolve("orders").toString(), null);
+        ScanContext withModules = new ScanContext(tempDir, null, null, null, Map.of("maven-dependencies",
+            new ScanResult("maven-dependencies", true, List.of(module), null, null, null, null, null, null, null, null)));
+
+        assertThat(scanner.scan(withModules).relationships()).singleElement().satisfies(call -> {
+            assertThat(call.sourceId()).isEqualTo("orders-id");
+            assertThat(call.targetId()).isEqualTo("payment-service");
+        });
     }
 }
