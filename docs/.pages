@@ -7,6 +7,7 @@ nav:
   - User Guides:
     - Docker Usage: docker-usage.md
     - Scanner Reference: scanners.md
+    - Model and OpenAPI Export: model-export.md
     - Local CI Testing: local-ci-testing.md
     - Real-World Testing: real-world-testing.md
     - Extending DocArchitect: extending.md

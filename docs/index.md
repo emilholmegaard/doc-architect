@@ -209,6 +209,7 @@ Paths under `json` and `openapi` are relative to the output directory.
 
 The OpenAPI export has paths, methods, path parameters and the names of request and response types.
 Scanners don't read the fields of those types, so the export has no full schemas.
+See [Model and OpenAPI Export](model-export.md) for the structure of both files.
 
 ## Output
 

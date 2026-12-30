@@ -39,8 +39,8 @@ updates:
       include: "scope"
     ignore:
       # Stay on Java 25 (LTS)
+      # The tag floats within Maven 3, and its Java version must match java.version in pom.xml
       - dependency-name: "maven"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "eclipse-temurin"
         update-types: ["version-update:semver-major"]
     
@@ -83,6 +83,9 @@ updates:
       include: "scope"
     ignore:
       # Ignore test fixture dependencies - not production code
+      # Pinned by mkdocs-techdocs-core
+      - dependency-name: "mkdocs"
+      - dependency-name: "mkdocs-material"
       - dependency-name: "requests"
       - dependency-name: "Flask"
       - dependency-name: "fastapi"
