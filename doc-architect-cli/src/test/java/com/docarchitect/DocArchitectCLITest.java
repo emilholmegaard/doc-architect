@@ -178,6 +178,29 @@ class DocArchitectCLITest {
     }
 
     @Test
+    void diff_failsOnChosenSeverityAndOnIncompleteScan() throws IOException {
+        String module = """
+            <project>
+              <parent><groupId>shop</groupId><artifactId>parent</artifactId><version>1.0</version></parent>
+              <artifactId>%s</artifactId><dependencies>%s</dependencies>
+            </project>
+            """;
+        write("core/pom.xml", module.formatted("core", ""));
+        DocArchitectCLI.execute("scan", project.toString());
+        String baseline = Files.copy(project.resolve("docs/architecture/model.json"), project.resolve("baseline.json")).toString();
+        write("core/pom.xml", module.formatted("core",
+            "<dependency><groupId>shop</groupId><artifactId>order-service</artifactId></dependency>"));
+
+        assertThat(DocArchitectCLI.execute("diff", project.toString(), "-b", baseline, "--fail-on", "breaking")).isZero();
+        assertThat(DocArchitectCLI.execute("diff", project.toString(), "-b", baseline, "--fail-on", "significant")).isEqualTo(1);
+        assertThat(out.toString(StandardCharsets.UTF_8)).contains("| added | Internal dependency | core → order-service |");
+
+        write("core/pom.xml", "<project><broken");
+        assertThat(DocArchitectCLI.execute("diff", project.toString(), "-b", baseline)).isEqualTo(2);
+        assertThat(err.toString(StandardCharsets.UTF_8)).contains("the scan is incomplete", "maven-dependencies");
+    }
+
+    @Test
     void generate_createsRequestedDiagramFromSavedModel() {
         DocArchitectCLI.execute("scan", project.toString());
         String model = project.resolve("docs/architecture/model.json").toString();

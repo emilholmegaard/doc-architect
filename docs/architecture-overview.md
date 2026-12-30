@@ -156,8 +156,8 @@ docs/architecture/
 
 ### 6. **Incremental Analysis**
 
-- **Diff command**: Detects breaking changes vs. baseline
-- **Use case**: CI/CD checks that fail on breaking changes
+- **Diff command**: Detects structural and breaking changes vs. baseline
+- **Use case**: CI/CD checks that fail on [changes to the architecture](architecture-guard.md)
 
 ## Data Flow
 

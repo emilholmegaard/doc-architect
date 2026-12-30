@@ -100,6 +100,8 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
     private static final String ENTITY_TYPE = "table";
     
     // Type name constants
+    private static final Pattern COLLECTION_TYPE_PATTERN = Pattern.compile(
+        "^(ICollection|IList|List|IEnumerable|IReadOnlyCollection|IReadOnlyList|HashSet|ISet|Collection)<");
     private static final String ICOLLECTION_TYPE = "ICollection<";
     private static final String LIST_TYPE = "List<";
     
@@ -181,6 +183,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         List<DataEntity> dataEntities = new ArrayList<>();
         List<Relationship> relationships = new ArrayList<>();
         Set<String> entityNames = new HashSet<>();
+        Map<String, DotNetAst.CSharpClass> classesByName = new HashMap<>();
         Map<String, String> baseClassMap = new HashMap<>(); // Maps entity name to base class name
         ScanStatistics.Builder statsBuilder = new ScanStatistics.Builder();
 
@@ -213,6 +216,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         for (Path csFile : csFiles) {
             try {
                 buildInheritanceMap(csFile, baseClassMap);
+                parseAstFile(csFile).forEach(type -> classesByName.putIfAbsent(type.name(), type));
             } catch (Exception e) {
                 log.warn("Failed to build inheritance map from file: {} - {}", csFile, e.getMessage());
             }
@@ -240,7 +244,8 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             // Use three-tier parsing with fallback
             FileParseResult<EntityResult> result = parseWithFallback(
                 csFile,
-                classes -> extractEntitiesFromAST(classes, entityNames),
+                classes -> extractEntitiesFromAST(
+                    classes.stream().map(type -> withInheritedProperties(type, classesByName)).toList(), entityNames),
                 createFallbackStrategy(entityNames),
                 statsBuilder
             );
@@ -647,12 +652,42 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
     }
 
     /**
+     * Adds the properties of base classes, which Entity Framework maps to columns of the same table.
+     */
+    private static DotNetAst.CSharpClass withInheritedProperties(
+        DotNetAst.CSharpClass type, Map<String, DotNetAst.CSharpClass> classesByName
+    ) {
+        Map<String, DotNetAst.Property> properties = new LinkedHashMap<>();
+        type.properties().forEach(property -> properties.put(property.name(), property));
+        Set<String> visited = new HashSet<>(Set.of(type.name()));
+        DotNetAst.CSharpClass current = type;
+        while (current != null) {
+            current = current.baseClasses().stream()
+                .map(base -> base.replaceFirst("<.*", ""))
+                .filter(classesByName::containsKey)
+                .filter(visited::add)
+                .findFirst().map(classesByName::get).orElse(null);
+            if (current != null) {
+                current.properties().forEach(property -> properties.putIfAbsent(property.name(), property));
+            }
+        }
+        return new DotNetAst.CSharpClass(type.name(), type.baseClasses(), List.copyOf(properties.values()),
+            type.methods(), type.attributes(), type.namespace());
+    }
+
+    private static boolean isCollection(String type) {
+        return COLLECTION_TYPE_PATTERN.matcher(type).find();
+    }
+
+    private static String withoutNullable(String type) {
+        return type.replace("?", "");
+    }
+
+    /**
      * Determines if a type is a navigation property.
      */
     private boolean isNavigationProperty(String type, Set<String> entityNames) {
-        return type.startsWith(ICOLLECTION_TYPE) || 
-               type.startsWith(LIST_TYPE) || 
-               entityNames.contains(type);
+        return isCollection(type) || entityNames.contains(withoutNullable(type));
     }
 
     /**
@@ -668,7 +703,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         for (DotNetAst.Property property : csharpClass.properties()) {
             // Skip navigation properties
             String type = property.type();
-            if (type.startsWith(ICOLLECTION_TYPE) || type.startsWith(LIST_TYPE)) {
+            if (isCollection(type)) {
                 continue;
             }
 
@@ -693,7 +728,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             String type = property.type();
 
             // Check for collection navigation properties (one-to-many)
-            if (type.startsWith(ICOLLECTION_TYPE) || type.startsWith(LIST_TYPE)) {
+            if (isCollection(type)) {
                 // Extract generic type parameter
                 String targetEntity = extractGenericType(type);
                 if (targetEntity != null && entityNames.contains(targetEntity)) {
@@ -701,8 +736,8 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                 }
             }
             // Check for single navigation properties (many-to-one)
-            else if (entityNames.contains(type)) {
-                addRelationship(className, type, MANY_TO_ONE_DESCRIPTION, relationships);
+            else if (entityNames.contains(withoutNullable(type))) {
+                addRelationship(className, withoutNullable(type), MANY_TO_ONE_DESCRIPTION, relationships);
             }
         }
     }
@@ -714,7 +749,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         int start = type.indexOf('<');
         int end = type.lastIndexOf('>');
         if (start != -1 && end != -1 && end > start) {
-            return type.substring(start + 1, end).trim();
+            return withoutNullable(type.substring(start + 1, end).trim());
         }
         return null;
     }

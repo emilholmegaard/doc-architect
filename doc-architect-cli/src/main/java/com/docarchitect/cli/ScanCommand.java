@@ -81,6 +81,7 @@ public class ScanCommand implements Callable<Integer> {
             ProjectConfig config = scanner.loadConfig(configPath);
             ArchitectureModel model = scanner.scan(config);
             printModelSummary(model);
+            scanner.failures().forEach(failure -> System.err.println("⚠ Scanner failed, its findings are missing: " + failure));
 
             if (dryRun) {
                 System.out.println("Dry run: no files written");

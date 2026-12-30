@@ -560,4 +560,30 @@ class JpaEntityScannerTest extends ScannerTestBase {
 
         assertThat(addressField.dataType()).isEqualTo("Address");
     }
+
+    @Test
+    void scan_withMappedSuperclass_includesInheritedFieldsAndKey() throws IOException {
+        createFile("src/main/java/shop/BaseEntity.java", """
+            package shop;
+            @MappedSuperclass
+            public abstract class BaseEntity {
+                private static final long serialVersionUID = 1L;
+                @Id private Long id;
+            }
+            """);
+        createFile("src/main/java/shop/Order.java", """
+            package shop;
+            @Entity
+            public class Order extends BaseEntity {
+                private String status;
+            }
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).singleElement().satisfies(order -> {
+            assertThat(order.primaryKey()).isEqualTo("id");
+            assertThat(order.fields()).extracting(DataEntity.Field::name).containsExactly("id", "status");
+        });
+    }
 }

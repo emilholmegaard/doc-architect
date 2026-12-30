@@ -80,7 +80,7 @@ Group: `dotnet`
 
 | ID | Scanner | Priority |
 |----|---------|----------|
-| `nuget-dependencies` | NuGet Dependency Scanner | 10 |
+| `nuget-dependencies` | NuGet Dependency Scanner | 15 |
 | `dotnet-solution` | .NET Solution Scanner | 12 |
 | `aspnetcore-rest` | ASP.NET Core API Scanner | 50 |
 | `entity-framework` | Entity Framework Scanner | 60 |

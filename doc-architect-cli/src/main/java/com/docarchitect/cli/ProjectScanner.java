@@ -4,6 +4,7 @@ import com.docarchitect.core.config.ConfigLoader;
 import com.docarchitect.core.config.ProjectConfig;
 import com.docarchitect.core.model.*;
 import com.docarchitect.core.scanner.ComponentReferences;
+import com.docarchitect.core.scanner.InternalDependencies;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.Scanner;
@@ -27,6 +28,7 @@ final class ProjectScanner {
 
     private final Path projectPath;
     private final PrintStream progress;
+    private final List<String> failures = new ArrayList<>();
 
     /**
      * Creates a scanner for one project.
@@ -78,6 +80,15 @@ final class ProjectScanner {
         Map<String, ScanResult> results = executeScanners(scanners, config);
         progress.println("✓ Executed " + results.size() + " scanners");
         return aggregateResults(results, config, scanners);
+    }
+
+    /**
+     * Returns why scanners failed in the last scan. The model has none of the findings of those scanners.
+     *
+     * @return scanner IDs with their error messages; empty if all scanners succeeded
+     */
+    List<String> failures() {
+        return List.copyOf(failures);
     }
 
     /**
@@ -175,9 +186,14 @@ final class ProjectScanner {
                 }
             } catch (Exception e) {
                 log.error("Scanner {} failed: {}", scanner.getId(), e.getMessage(), e);
-                results.put(scanner.getId(), ScanResult.failed(scanner.getId(), List.of(e.getMessage())));
+                results.put(scanner.getId(), ScanResult.failed(scanner.getId(), List.of(String.valueOf(e.getMessage()))));
             }
         }
+        results.forEach((id, result) -> {
+            if (!result.success()) {
+                failures.add(id + ": " + String.join("; ", result.errors()));
+            }
+        });
 
         log.info("Scanner execution summary: {} executed, {} disabled by config, {} not applicable",
             results.size(), disabledByConfigCount, notApplicableCount);
@@ -366,6 +382,14 @@ final class ProjectScanner {
         allMessageFlows.replaceAll(references::link);
         allDataEntities.replaceAll(references::link);
         allRelationships.replaceAll(references::link);
+
+        InternalDependencies internalDependencies = new InternalDependencies(allComponents);
+        List<Dependency> externalDependencies = new ArrayList<>();
+        for (Dependency dependency : allDependencies) {
+            internalDependencies.find(dependency)
+                .ifPresentOrElse(allRelationships::add, () -> externalDependencies.add(dependency));
+        }
+        allDependencies = externalDependencies;
 
         allDependencies = deduplicateByKey(allDependencies, d -> d.sourceComponentId() + ":" + d.groupId() + ":" + d.artifactId() + ":" + d.version());
         allApiEndpoints = deduplicateByKey(allApiEndpoints, e -> e.componentId() + ":" + e.method() + ":" + e.path());

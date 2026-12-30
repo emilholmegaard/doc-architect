@@ -3,7 +3,10 @@ package com.docarchitect.core.scanner.impl.java;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -46,6 +49,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
 
     private static final Set<String> ENTITY_ANNOTATIONS = Set.of("Entity", "Document");
     private static final String ENTITY_ANNOTATION = "Entity";
+    private static final String MAPPED_SUPERCLASS_ANNOTATION = "MappedSuperclass";
     private static final String DOCUMENT_ANNOTATION = "Document";
     private static final String TABLE_ANNOTATION = "Table";
     private static final String TABLE_NAME_ATTRIBUTE = "name";
@@ -129,13 +133,14 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
             return emptyResult();
         }
 
+        Map<String, ClassOrInterfaceDeclaration> superclasses = findMappedSuperclasses(javaFiles);
         for (Path javaFile : javaFiles) {
             statsBuilder.incrementFilesScanned();
 
             // Use three-tier parsing with fallback
             FileParseResult<EntityResult> result = parseWithFallback(
                 javaFile,
-                cu -> extractEntitiesFromAST(cu),
+                cu -> extractEntitiesFromAST(cu, superclasses),
                 createFallbackStrategy(),
                 statsBuilder
             );
@@ -165,13 +170,53 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
     }
 
     /**
+     * Finds classes whose fields become columns of the entities that extend them.
+     */
+    private Map<String, ClassOrInterfaceDeclaration> findMappedSuperclasses(List<Path> javaFiles) {
+        Map<String, ClassOrInterfaceDeclaration> superclasses = new HashMap<>();
+        for (Path javaFile : javaFiles) {
+            try {
+                if (readFileContent(javaFile).contains("@" + MAPPED_SUPERCLASS_ANNOTATION)) {
+                    parseJavaFile(javaFile).ifPresent(cu -> cu.findAll(ClassOrInterfaceDeclaration.class).stream()
+                        .filter(type -> type.isAnnotationPresent(MAPPED_SUPERCLASS_ANNOTATION))
+                        .forEach(type -> superclasses.putIfAbsent(type.getNameAsString(), type)));
+                }
+            } catch (IOException e) {
+                log.debug("Failed to read {}: {}", javaFile, e.getMessage());
+            }
+        }
+        return superclasses;
+    }
+
+    private static List<FieldDeclaration> fieldsWithInherited(
+        ClassOrInterfaceDeclaration entity, Map<String, ClassOrInterfaceDeclaration> superclasses
+    ) {
+        List<FieldDeclaration> fields = new ArrayList<>(entity.getFields());
+        Set<String> visited = new HashSet<>();
+        ClassOrInterfaceDeclaration current = entity;
+        while (current != null) {
+            current = current.getExtendedTypes().stream()
+                .map(type -> type.getNameAsString())
+                .filter(visited::add)
+                .findFirst().map(superclasses::get).orElse(null);
+            if (current != null) {
+                fields.addAll(0, current.getFields());
+            }
+        }
+        fields.removeIf(FieldDeclaration::isStatic);
+        return fields;
+    }
+
+    /**
      * Extracts entities from a parsed CompilationUnit using AST analysis.
      * This is the Tier 1 (HIGH confidence) parsing strategy.
      *
      * @param cu the parsed CompilationUnit
      * @return list of entity results (entities + relationships)
      */
-    private List<EntityResult> extractEntitiesFromAST(CompilationUnit cu) {
+    private List<EntityResult> extractEntitiesFromAST(
+        CompilationUnit cu, Map<String, ClassOrInterfaceDeclaration> superclasses
+    ) {
         List<EntityResult> results = new ArrayList<>();
 
         cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
@@ -202,7 +247,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
             List<Relationship> relationships = new ArrayList<>();
             String primaryKey = null;
 
-            for (FieldDeclaration fieldDecl : classDecl.getFields()) {
+            for (FieldDeclaration fieldDecl : fieldsWithInherited(classDecl, superclasses)) {
                 Optional<AnnotationExpr> relationshipAnnotation = fieldDecl.getAnnotations().stream()
                     .filter(ann -> RELATIONSHIP_ANNOTATIONS.contains(ann.getNameAsString()))
                     .findFirst();
@@ -351,7 +396,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
     }
 
     /**
-     * @deprecated Use {@link #extractEntitiesFromAST(CompilationUnit)} instead
+     * @deprecated Use {@link #extractEntitiesFromAST(CompilationUnit, Map)} instead
      */
     @Deprecated
     private void parseJpaEntities(Path javaFile, List<DataEntity> dataEntities, List<Relationship> relationships) throws IOException {

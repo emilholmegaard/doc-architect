@@ -3,6 +3,7 @@ package com.docarchitect.core.scanner.impl.java;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -14,11 +15,15 @@ import java.util.regex.Pattern;
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.ComponentType;
 import com.docarchitect.core.model.Dependency;
+import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
 import com.docarchitect.core.util.IdGenerator;
 import com.docarchitect.core.util.Technologies;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.dataformat.toml.TomlMapper;
 
 /**
  * Scanner for Gradle dependency declarations in build.gradle and build.gradle.kts files.
@@ -94,13 +99,23 @@ public class GradleDependencyScanner extends AbstractRegexScanner {
         CONFIG_ANNOTATION_PROCESSOR
     );
 
-    private static final String STRING_NOTATION_PATTERN = "(%s)\\s*[\"']([^:]+):([^:]+):([^\"']+)[\"']";
-    private static final String KOTLIN_NOTATION_PATTERN = "(%s)\\s*\\(\\s*[\"']([^:]+):([^:]+):([^\"']+)[\"']\\s*\\)";
+    private static final String STRING_NOTATION_PATTERN = "(%s)\\s*[\"']([^:\"']+):([^:\"']+)(?::([^\"']+))?[\"']";
+    private static final String KOTLIN_NOTATION_PATTERN = "(%s)\\s*\\(\\s*[\"']([^:\"']+):([^:\"']+)(?::([^\"']+))?[\"']\\s*\\)";
     private static final String MAP_NOTATION_PATTERN = "(%s)\\s+group:\\s*[\"']([^\"']+)[\"']\\s*,\\s*name:\\s*[\"']([^\"']+)[\"']\\s*,\\s*version:\\s*[\"']([^\"']+)[\"']";
 
     private static final Pattern STRING_NOTATION = Pattern.compile(String.format(STRING_NOTATION_PATTERN, CONFIGURATIONS_REGEX));
     private static final Pattern KOTLIN_NOTATION = Pattern.compile(String.format(KOTLIN_NOTATION_PATTERN, CONFIGURATIONS_REGEX));
     private static final Pattern MAP_NOTATION = Pattern.compile(String.format(MAP_NOTATION_PATTERN, CONFIGURATIONS_REGEX));
+
+    private static final TomlMapper TOML_MAPPER = new TomlMapper();
+
+    /** Matches {@code implementation(project(":libs:core"))} and captures the last part of the path. */
+    private static final Pattern PROJECT_DEPENDENCY = Pattern.compile(
+        "\\b(" + CONFIGURATIONS_REGEX + ")\\s*\\(?\\s*project\\s*\\(\\s*(?:path\\s*[:=]\\s*)?[\"'](?:[^\"']*:)?([^:\"']+)[\"']");
+
+    /** Matches {@code implementation(libs.spring.web)}. */
+    private static final Pattern CATALOG_NOTATION = Pattern.compile(
+        "\\b(" + CONFIGURATIONS_REGEX + ")\\s*\\(?\\s*libs\\.([\\w.]+)");
 
     private static final String SCOPE_COMPILE = "compile";
     private static final String SCOPE_PROVIDED = "provided";
@@ -143,6 +158,7 @@ public class GradleDependencyScanner extends AbstractRegexScanner {
 
         List<Dependency> dependencies = new ArrayList<>();
         List<Component> components = new ArrayList<>();
+        List<Relationship> relationships = new ArrayList<>();
 
         // Find all build.gradle and build.gradle.kts files
         Set<Path> gradleFiles = new LinkedHashSet<>();
@@ -154,9 +170,18 @@ public class GradleDependencyScanner extends AbstractRegexScanner {
             return emptyResult();
         }
 
+        Map<String, List<String[]>> catalog = new HashMap<>();
+        for (Path catalogFile : context.findFiles("**/libs.versions.toml").toList()) {
+            try {
+                catalog.putAll(readCatalog(catalogFile));
+            } catch (IOException e) {
+                log.warn("Failed to parse version catalog: {} - {}", catalogFile, e.getMessage());
+            }
+        }
+
         for (Path gradleFile : gradleFiles) {
             try {
-                parseBuildFile(gradleFile, dependencies, components);
+                parseBuildFile(gradleFile, dependencies, components, relationships, catalog);
             } catch (Exception e) {
                 log.error("Failed to parse Gradle build file: {}", gradleFile, e);
                 return failedResult(List.of("Failed to parse Gradle build file: " + gradleFile + " - " + e.getMessage()));
@@ -171,9 +196,56 @@ public class GradleDependencyScanner extends AbstractRegexScanner {
             List.of(), // No API endpoints
             List.of(), // No message flows
             List.of(), // No data entities
-            List.of(), // No relationships
+            relationships,
             List.of()  // No warnings
         );
+    }
+
+    /**
+     * Reads the libraries and bundles in a Gradle version catalog.
+     *
+     * @return group, name and version (may be null) of the libraries behind each alias
+     */
+    private Map<String, List<String[]>> readCatalog(Path file) throws IOException {
+        JsonNode root = TOML_MAPPER.readTree(readFileContent(file));
+        JsonNode versions = root.path("versions");
+        Map<String, List<String[]>> catalog = new HashMap<>();
+        root.path("libraries").properties().forEach(entry -> {
+            JsonNode library = entry.getValue();
+            String[] module = (library.isTextual() ? library.asText() : library.has("module")
+                ? library.get("module").asText()
+                : library.path("group").asText() + ":" + library.path("name").asText()).split(":");
+            if (module.length < 2) {
+                return;
+            }
+            JsonNode version = library.path("version");
+            if (version.has("ref")) {
+                version = versions.path(version.get("ref").asText());
+            }
+            String versionText = module.length > 2 ? module[2] : version.isTextual() ? version.asText() : null;
+            catalog.put(toAccessor(entry.getKey()), List.<String[]>of(new String[] {module[0], module[1], versionText}));
+        });
+        root.path("bundles").properties().forEach(entry -> {
+            List<String[]> libraries = new ArrayList<>();
+            entry.getValue().forEach(alias ->
+                libraries.addAll(catalog.getOrDefault(toAccessor(alias.asText()), List.of())));
+            catalog.put("bundles." + toAccessor(entry.getKey()), libraries);
+        });
+        return catalog;
+    }
+
+    private static String toAccessor(String alias) {
+        return alias.replace('-', '.').replace('_', '.');
+    }
+
+    private void extractCatalogDependencies(String content, Map<String, List<String[]>> catalog,
+                                            List<Dependency> dependencies, String projectName) {
+        Matcher matcher = CATALOG_NOTATION.matcher(content);
+        while (matcher.find()) {
+            String scope = mapConfigurationToScope(matcher.group(1));
+            catalog.getOrDefault(matcher.group(2), List.of()).forEach(library ->
+                dependencies.add(new Dependency(projectName, library[0], library[1], library[2], scope, true)));
+        }
     }
 
     /**
@@ -184,7 +256,8 @@ public class GradleDependencyScanner extends AbstractRegexScanner {
      * @param components list to add discovered components
      * @throws IOException if file cannot be read
      */
-    private void parseBuildFile(Path buildFile, List<Dependency> dependencies, List<Component> components) throws IOException {
+    private void parseBuildFile(Path buildFile, List<Dependency> dependencies, List<Component> components,
+                                List<Relationship> relationships, Map<String, List<String[]>> catalog) throws IOException {
         String content = readFileContent(buildFile);
         String fileName = buildFile.getFileName().toString();
         boolean isKotlinDsl = fileName.endsWith(".kts");
@@ -211,6 +284,17 @@ public class GradleDependencyScanner extends AbstractRegexScanner {
         extractDependencies(content, STRING_NOTATION, dependencies, projectName);
         extractDependencies(content, KOTLIN_NOTATION, dependencies, projectName);
         extractDependencies(content, MAP_NOTATION, dependencies, projectName);
+
+        extractCatalogDependencies(content, catalog, dependencies, projectName);
+
+        Matcher projects = PROJECT_DEPENDENCY.matcher(content);
+        while (projects.find()) {
+            String scope = mapConfigurationToScope(projects.group(1));
+            if (!SCOPE_TEST.equals(scope)) {
+                relationships.add(new Relationship(projectName, projects.group(2), RelationshipType.DEPENDS_ON,
+                    "Project dependency", null));
+            }
+        }
     }
 
     /**

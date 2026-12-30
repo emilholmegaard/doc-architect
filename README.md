@@ -13,7 +13,7 @@ DocArchitect scans your codebase and automatically generates architecture docume
 - 🗄️ **Data models**: JPA, MongoDB, SQLAlchemy, Django ORM, Entity Framework, Eloquent, Doctrine, SQL migrations
 - 📡 **API detection**: REST, GraphQL, gRPC
 - 📬 **Messaging support**: Kafka, Kafka Streams, RabbitMQ, Celery, Faust, Sidekiq, Avro schemas
-- 🔁 **Change detection**: Compare with a baseline and fail a build on breaking changes
+- 🔁 **Change detection**: Notice new dependencies, circular dependencies, database changes and breaking API changes in pull requests
 - 🐳 **Docker packaged**: Run anywhere without dependencies
 - 🔌 **Plugin architecture**: Easy to extend with custom scanners
 
@@ -241,11 +241,10 @@ Commit a `model.json` from `scan` as the baseline, and compare each change with 
     docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/emilholmegaard/doc-architect:latest \
       diff --baseline docs/architecture/model.json \
       --output architecture-changes.md \
-      --fail-on-breaking-changes
+      --fail-on significant
 ```
 
-Exit codes are 0 for success, 1 for breaking changes and 2 for errors. Without `--output`, the report goes to standard output.
-Breaking changes are removed components, endpoints, entities, fields and message flows, and changed types or authentication.
+Exit codes are 0 for success, 1 for changes that need approval and 2 for errors. [Architecture Guard](docs/architecture-guard.md) describes the severities and has a ready-made check for pull requests. Without `--output`, the report goes to standard output.
 The model has no machine-specific paths and is sorted, so unchanged code gives an identical file.
 
 For full CI/CD setup with security scanning, see [docs/ci-cd-setup.md](docs/ci-cd-setup.md).
