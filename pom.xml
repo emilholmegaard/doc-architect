@@ -35,6 +35,8 @@
         <snakeyaml.version>2.7</snakeyaml.version>
         <javaparser.version>3.29.0</javaparser.version>
         <jackson.version>2.23.1</jackson.version>
+        <mcp.version>2.2.1</mcp.version>
+        <jgit.version>7.8.1.202611041320-r</jgit.version>
         <graphql-java.version>26.2</graphql-java.version>
         <avro.version>1.12.2</avro.version>
         <protobuf.version>4.37.1</protobuf.version>
@@ -106,6 +108,21 @@
             </dependency>
 
             <!-- Logging -->
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp-core</artifactId>
+                <version>${mcp.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp-json-jackson2</artifactId>
+                <version>${mcp.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.jgit</groupId>
+                <artifactId>org.eclipse.jgit</artifactId>
+                <version>${jgit.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.slf4j</groupId>
                 <artifactId>slf4j-api</artifactId>

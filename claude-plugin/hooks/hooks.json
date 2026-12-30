@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/check-changes.sh\"",
+            "timeout": 300,
+            "statusMessage": "Checking the architecture"
+          }
+        ]
+      }
+    ]
+  }
+}

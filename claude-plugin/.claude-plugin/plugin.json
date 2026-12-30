@@ -1,0 +1,29 @@
+{
+  "name": "doc-architect",
+  "displayName": "DocArchitect",
+  "description": "Lets Claude look up the architecture of a project and notice architecture changes",
+  "author": { "name": "DocArchitect" },
+  "homepage": "https://emilholmegaard.github.io/doc-architect/ai-assistants/",
+  "repository": "https://github.com/emilholmegaard/doc-architect",
+  "keywords": ["architecture", "documentation", "dependencies", "mcp"],
+  "userConfig": {
+    "check_on_stop": {
+      "type": "boolean",
+      "title": "Check the architecture when Claude finishes",
+      "description": "Scans the project after changes, which can take a minute in large projects. Claude then tells you about architecture changes.",
+      "default": false
+    },
+    "severity": {
+      "type": "string",
+      "title": "Least severe change to report",
+      "description": "breaking, significant or minor. Only used when Claude finishes.",
+      "default": "significant"
+    },
+    "image": {
+      "type": "string",
+      "title": "Docker image",
+      "description": "Use another image to choose the version of DocArchitect or to add your own scanners.",
+      "default": "ghcr.io/emilholmegaard/doc-architect:latest"
+    }
+  }
+}

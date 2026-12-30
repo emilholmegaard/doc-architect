@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "doc-architect": {
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/doc-architect.sh", "mcp"],
+      "env": {
+        "DOC_ARCHITECT_IMAGE": "${user_config.image}"
+      }
+    }
+  }
+}

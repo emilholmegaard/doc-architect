@@ -44,12 +44,17 @@ because a pull request can change the check itself.
 
 ## Before a commit
 
-Save a model, make the changes, and compare:
+Compare the working copy, including changes that aren't committed, with the commit where the branch left the main branch:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/workspace" \
-  ghcr.io/emilholmegaard/doc-architect:latest scan
+docker run --rm -v "$(pwd):/workspace:ro" \
+  ghcr.io/emilholmegaard/doc-architect:latest diff --base auto
 ```
+
+`--base` also takes the name of a branch, tag or commit. An AI assistant can do the same check. See
+[AI Assistants](ai-assistants.md).
+
+You can also compare with a saved model:
 
 ```bash
 docker run --rm -v "$(pwd):/workspace:ro" \

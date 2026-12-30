@@ -14,6 +14,7 @@ DocArchitect scans your codebase and automatically generates architecture docume
 - 📡 **API detection**: REST, GraphQL, gRPC
 - 📬 **Messaging support**: Kafka, Kafka Streams, RabbitMQ, Celery, Faust, Sidekiq, Avro schemas
 - 🔁 **Change detection**: Notice new dependencies, circular dependencies, database changes and breaking API changes in pull requests
+- 🤖 **AI assistants**: Claude Code and other assistants can ask about the architecture and check their own changes
 - 🐳 **Docker packaged**: Run anywhere without dependencies
 - 🔌 **Plugin architecture**: Easy to extend with custom scanners
 
@@ -41,6 +42,8 @@ doc-architect scan
 | `scan` | Scan the project and write the documentation. `--dry-run` only prints a summary |
 | `generate --type er-diagram` | Create diagrams again from the saved `model.json`, without scanning |
 | `diff --baseline model.json` | List what changed since a saved model |
+| `diff --base main` | List what changed since the branch left another branch |
+| `mcp` | Answer questions from AI assistants. See [AI Assistants](docs/ai-assistants.md) |
 | `list scanners` | List scanners, generators or renderers |
 
 `doc-architect <command> --help` lists all options.

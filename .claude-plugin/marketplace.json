@@ -1,0 +1,12 @@
+{
+  "name": "doc-architect",
+  "description": "Architecture knowledge and checks for Claude Code",
+  "owner": { "name": "DocArchitect" },
+  "plugins": [
+    {
+      "name": "doc-architect",
+      "source": "./claude-plugin",
+      "description": "Lets Claude look up the architecture of a project and notice architecture changes"
+    }
+  ]
+}
