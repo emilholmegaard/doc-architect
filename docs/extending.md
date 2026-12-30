@@ -300,6 +300,7 @@ public class ConfluenceRenderer implements OutputRenderer {
 | `PUBLISHES` | Publishes messages to |
 | `SUBSCRIBES` | Subscribes to messages |
 | `DEPENDS_ON` | Generic dependency |
+| `IMPORTS` | A package that imports another package. The IDs are package names and not component IDs |
 | `READS_FROM` | Reads from database |
 | `WRITES_TO` | Writes to database |
 

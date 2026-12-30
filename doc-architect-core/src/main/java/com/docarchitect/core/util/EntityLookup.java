@@ -2,6 +2,7 @@ package com.docarchitect.core.util;
 
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.RelationshipType;
 
 import java.util.HashMap;
 import java.util.List;
@@ -48,6 +49,7 @@ public final class EntityLookup {
      * @return whether both ends are data entities
      */
     public boolean connectsEntities(Relationship relationship) {
-        return entities.containsKey(relationship.sourceId()) && entities.containsKey(relationship.targetId());
+        return relationship.type() != RelationshipType.IMPORTS
+            && entities.containsKey(relationship.sourceId()) && entities.containsKey(relationship.targetId());
     }
 }

@@ -1,4 +1,4 @@
-package com.docarchitect.core.diff;
+package com.docarchitect.core.util;
 
 import com.docarchitect.core.model.Relationship;
 
@@ -10,18 +10,24 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Finds circular dependencies between components.
+ * Finds circular dependencies between components or packages.
  */
-final class DependencyCycles {
+public final class DependencyCycles {
 
     private final Map<String, Set<String>> targets = new TreeMap<>();
 
-    DependencyCycles(Collection<Relationship> relationships) {
+    /**
+     * Creates the graph to search.
+     *
+     * @param relationships dependencies from a source to a target
+     */
+    public DependencyCycles(Collection<Relationship> relationships) {
         relationships.stream()
             .filter(relationship -> !relationship.sourceId().equals(relationship.targetId()))
             .forEach(relationship -> targets
@@ -30,8 +36,10 @@ final class DependencyCycles {
 
     /**
      * Returns the groups of components that all depend on each other, directly or indirectly.
+     *
+     * @return groups of at least two IDs, sorted
      */
-    List<Set<String>> groups() {
+    public List<Set<String>> groups() {
         Map<String, Set<String>> reachable = new TreeMap<>();
         targets.keySet().forEach(id -> reachable.put(id, reachableFrom(id)));
         Set<String> grouped = new HashSet<>();
@@ -50,10 +58,28 @@ final class DependencyCycles {
 
     /**
      * Returns a shortest path from the first component in a group back to itself.
+     *
+     * @param group one of the {@link #groups()}
+     * @return path that starts and ends with the same ID
      */
-    List<String> path(Set<String> group) {
-        String start = group.iterator().next();
-        Deque<List<String>> paths = new ArrayDeque<>(List.of(List.of(start)));
+    public List<String> path(Set<String> group) {
+        return pathBack(List.of(group.iterator().next())).orElseGet(() -> List.copyOf(group));
+    }
+
+    /**
+     * Returns a shortest circular path that contains a dependency.
+     *
+     * @param relationship dependency from a source to a target
+     * @return path that starts and ends with the source, or empty if the dependency isn't circular
+     */
+    public Optional<List<String>> pathThrough(Relationship relationship) {
+        return relationship.sourceId().equals(relationship.targetId())
+            ? Optional.empty() : pathBack(List.of(relationship.sourceId(), relationship.targetId()));
+    }
+
+    private Optional<List<String>> pathBack(List<String> firstSteps) {
+        String start = firstSteps.getFirst();
+        Deque<List<String>> paths = new ArrayDeque<>(List.of(firstSteps));
         Set<String> visited = new HashSet<>();
         while (!paths.isEmpty()) {
             List<String> path = paths.remove();
@@ -62,13 +88,13 @@ final class DependencyCycles {
                     List<String> longer = new ArrayList<>(path);
                     longer.add(next);
                     if (next.equals(start)) {
-                        return longer;
+                        return Optional.of(longer);
                     }
                     paths.add(longer);
                 }
             }
         }
-        return List.copyOf(group);
+        return Optional.empty();
     }
 
     private Set<String> reachableFrom(String start) {

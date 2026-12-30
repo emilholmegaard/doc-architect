@@ -92,10 +92,37 @@ class ModelDiffTest {
             .extracting(ModelChange::kind, ModelChange::category, ModelChange::subject, ModelChange::severity)
             .containsExactly(
                 tuple(Kind.ADDED, "Internal dependency", "Project c → Project a", Severity.SIGNIFICANT),
-                tuple(Kind.ADDED, "Circular dependency", "Project a → Project b → Project c → Project a",
+                tuple(Kind.ADDED, "Circular dependency", "Project c → Project a → Project b → Project c",
                     Severity.SIGNIFICANT));
         assertThat(ModelDiff.compare(after, after)).as("known cycles are not reported again").isEmpty();
         assertThat(ModelDiff.compare(after, before)).extracting(ModelChange::kind).containsExactly(Kind.REMOVED);
+    }
+
+    private static ArchitectureModel packages(String... dependencies) {
+        return projects(Stream.of(dependencies).map(dependency -> dependency.split(" > "))
+            .map(ends -> new Relationship(ends[0], ends[1], RelationshipType.IMPORTS, "Package dependency", "Java"))
+            .toArray(Relationship[]::new));
+    }
+
+    @Test
+    void compare_withPackageDependencies_ratesNewOnesBetweenKnownPackagesAsSignificant() {
+        ArchitectureModel before = packages("web > service", "service > data", "x > y", "y > x");
+        ArchitectureModel after = packages(
+            "web > service", "service > data", "x > y", "y > x", "data > web", "web > data", "web > billing", "y > web", "web > x");
+
+        assertThat(ModelDiff.compare(before, after))
+            .extracting(ModelChange::category, ModelChange::subject, ModelChange::severity)
+            .containsExactlyInAnyOrder(
+                tuple("Package dependency", "data → web", Severity.SIGNIFICANT),
+                tuple("Package dependency", "web → data", Severity.SIGNIFICANT),
+                tuple("Package dependency", "y → web", Severity.SIGNIFICANT),
+                tuple("Package dependency", "web → x", Severity.SIGNIFICANT),
+                tuple("Package dependency", "web → billing", Severity.MINOR),
+                tuple("Circular dependency", "data → web → data", Severity.SIGNIFICANT));
+        assertThat(ModelDiff.compare(after, before)).allMatch(change -> change.severity() == Severity.MINOR);
+        assertThat(ModelDiff.compare(projects(), before)).as("a baseline without packages")
+            .filteredOn(change -> change.category().equals("Package dependency"))
+            .allMatch(change -> change.severity() == Severity.MINOR);
     }
 
     @Test

@@ -24,6 +24,7 @@ public enum OutputLayout {
         Map.entry(key("mermaid", DiagramType.C4_CONTAINER), "overview/container-diagram"),
         Map.entry(key("mermaid", DiagramType.C4_COMPONENT), "components/component-diagram"),
         Map.entry(key("mermaid", DiagramType.DEPENDENCY_GRAPH), "dependencies/dependency-graph"),
+        Map.entry(key("mermaid", DiagramType.PACKAGE_DEPENDENCIES), "dependencies/package-dependencies"),
         Map.entry(key("mermaid", DiagramType.ER_DIAGRAM), "data/er-diagram"),
         Map.entry(key("mermaid", DiagramType.MESSAGE_FLOW), "messaging/message-flow"),
         Map.entry(key("mermaid", DiagramType.SEQUENCE), "api/api-sequence"),
@@ -71,7 +72,7 @@ public enum OutputLayout {
         return switch (type) {
             case C4_CONTEXT, C4_CONTAINER, DEPLOYMENT -> "overview";
             case C4_COMPONENT -> "components";
-            case DEPENDENCY_GRAPH -> "dependencies";
+            case DEPENDENCY_GRAPH, PACKAGE_DEPENDENCIES -> "dependencies";
             case ER_DIAGRAM -> "data";
             case MESSAGE_FLOW -> "messaging";
             case API_CATALOG, SEQUENCE -> "api";
