@@ -38,6 +38,8 @@ public final class ScannerGroups {
             "spring-components",
             "spring-rest-api",
             "jaxrs-api",
+            "micronaut-api",
+            "kotlin-spring-api",
             "jpa-entities",
             "mongodb",
             "java-http-client",

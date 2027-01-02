@@ -587,4 +587,159 @@ func main() {
         // Then: Should return false
         assertThat(applies).isFalse();
     }
+
+    private java.util.List<String> routes(ScanResult result) {
+        return result.apiEndpoints().stream()
+            .map(endpoint -> endpoint.method() + " " + endpoint.path() + " " + endpoint.description()).sorted().toList();
+    }
+
+    @Test
+    void scan_withMuxSubroutersInFields_combinesPathsAcrossFiles() throws IOException {
+        createFile("model/client.go", """
+package model
+
+const (
+    APIURLSuffixV4 = "/api/v4"
+    APIURLSuffix   = APIURLSuffixV4
+)
+""");
+        createFile("api4/api.go", """
+package api4
+
+import "github.com/gorilla/mux"
+
+func Init(srv *Server) *API {
+    api.BaseRoutes.APIRoot = srv.Router.PathPrefix(model.APIURLSuffix).Subrouter()
+    api.BaseRoutes.Users = api.BaseRoutes.APIRoot.PathPrefix("/users").Subrouter()
+}
+""");
+        createFile("api4/user.go", """
+package api4
+
+import "net/http"
+
+func (api *API) InitUser() {
+    api.BaseRoutes.Users.Handle("", api.APIHandler(createUser)).Methods(http.MethodPost)
+    api.BaseRoutes.Users.Handle("/{id:[a-z]{1,5}}", api.RateLimited(api.APISessionRequired(getUser), 10)).
+        Methods(http.MethodGet, http.MethodHead)
+    // api.BaseRoutes.Users.Handle("/old", api.APIHandler(old)).Methods(http.MethodGet)
+    api.WebSocketRouter.Handle("user_typing", api.APIWebSocketHandler(api.userTyping))
+}
+""");
+
+        assertThat(routes(scanner.scan(context))).containsExactly(
+            "GET /api/v4/users/{id:[a-z]{1,5}} getUser",
+            "HEAD /api/v4/users/{id:[a-z]{1,5}} getUser",
+            "POST /api/v4/users createUser");
+    }
+
+    @Test
+    void scan_withNestedGroupsMountsAndMiddleware_findsFullPaths() throws IOException {
+        createFile("cmd/main.go", """
+package main
+
+import (
+    "example.com/app/routers/admin"
+    "github.com/go-chi/chi/v5"
+)
+
+func main() {
+    r := chi.NewRouter()
+    r.With(auth("x")).Get("/me", handlers.Me)
+    r.Route("/teams", func(r chi.Router) {
+        r.Use(log)
+        r.Route("/{id}", func(r chi.Router) {
+            r.Delete("/", removeTeam)
+        })
+        r.Group(func(r chi.Router) {
+            r.Post("/search", search)
+        })
+    })
+    r.Mount("/admin", admin.Routes())
+    value := req.Header.Get("/not-a-route")
+}
+""");
+        createFile("routers/admin/admin.go", """
+package admin
+
+import "github.com/go-chi/chi/v5"
+
+func Routes() chi.Router {
+    m := chi.NewRouter()
+    m.Get("/stats", stats)
+    return m
+}
+""");
+
+        assertThat(routes(scanner.scan(context))).containsExactly(
+            "DELETE /teams/{id}/ removeTeam", "GET /admin/stats stats", "GET /me handlers.Me", "POST /teams/search search");
+    }
+
+    @Test
+    void scan_withRouterAsParameter_usesPathOfCaller() throws IOException {
+        createFile("routes/main.go", """
+package routes
+
+import "github.com/gin-gonic/gin"
+
+func getRoutes(router *gin.Engine) {
+    v1 := router.Group("/v1")
+    addUserRoutes(v1)
+    addPingRoutes(router.Group("/v2"))
+}
+""");
+        createFile("routes/users.go", """
+package routes
+
+import "github.com/gin-gonic/gin"
+
+func addUserRoutes(rg *gin.RouterGroup) {
+    users := rg.Group("/users")
+    users.GET("/comments", auth(), func(c *gin.Context) {})
+}
+
+func addPingRoutes(rg *gin.RouterGroup) {
+    rg.GET("/ping", ping)
+}
+""");
+
+        assertThat(routes(scanner.scan(context))).containsExactly("GET /v1/users/comments func", "GET /v2/ping ping");
+    }
+
+    @Test
+    void scan_withRouterOfAnotherLibrary_findsCombinedRoutes() throws IOException {
+        createFile("api/api.go", """
+package api
+
+import "example.com/modules/web"
+
+func routes(m *web.Router, client *Client) {
+    m.Group("/keys", func() {
+        m.Combo("/{id}").Get(getKey).
+            Delete(reqToken(), deleteKey)
+        m.Methods("GET, POST", "/all", listKeys)
+    }, reqLogin)
+    client.Get("/remote", options)
+}
+""");
+
+        assertThat(routes(scanner.scan(context))).containsExactly(
+            "DELETE /keys/{id} deleteKey", "GET /keys/all listKeys", "GET /keys/{id} getKey", "POST /keys/all listKeys");
+    }
+
+    @Test
+    void scan_withServeMuxPattern_readsMethodFromPattern() throws IOException {
+        createFile("main.go", """
+package main
+
+import "net/http"
+
+func main() {
+    mux := http.NewServeMux()
+    mux.HandleFunc("PUT /items/{id}", update)
+}
+""");
+
+        assertThat(routes(scanner.scan(context))).containsExactly("PUT /items/{id} update");
+    }
 }

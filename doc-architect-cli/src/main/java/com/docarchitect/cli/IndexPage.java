@@ -2,6 +2,7 @@ package com.docarchitect.cli;
 
 import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.renderer.GeneratedFile;
+import com.docarchitect.core.util.BlindSpots;
 
 import java.util.List;
 import java.util.Map;
@@ -151,8 +152,9 @@ final class IndexPage {
                     sb.append(String.format("- ❌ **%s:** %s\n", gap.scannerId(), gap.message())));
             }
             if (!warnings.isEmpty()) {
-                warnings.forEach(gap ->
-                    sb.append(String.format("- ⚠️  **%s:** %s\n", gap.scannerId(), gap.message())));
+                warnings.forEach(gap -> sb.append(BlindSpots.ID.equals(gap.scannerId())
+                    ? "- ⚠️  " + gap.message() + "\n"
+                    : String.format("- ⚠️  **%s:** %s\n", gap.scannerId(), gap.message())));
             }
             if (!infos.isEmpty()) {
                 infos.forEach(gap ->
