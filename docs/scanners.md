@@ -65,6 +65,8 @@ Most Laravel projects have no Docker Compose file or manifest, so their configur
 | Other files in `config/`, and addresses in PHP files that use an HTTP client | External systems, named after their domain. If only the environment has the address, they have the name in the configuration |
 | Laravel Horizon or queued jobs, `routes/console.php`, Laravel Reverb | Queue workers, the scheduler and the websocket server |
 
+- The application's own domains are left out. They come from `APP_URL`, the sender of its mail, and the pages that other systems send
+  users back to, such as `success_url`.
 - Values come from the defaults in the code and from `.env.example`. `.env` isn't read, because it has secrets.
 - Queue workers and the scheduler have the same code as the application. The diagram only shows their main database and the servers
   for queues, and not each external system again.
