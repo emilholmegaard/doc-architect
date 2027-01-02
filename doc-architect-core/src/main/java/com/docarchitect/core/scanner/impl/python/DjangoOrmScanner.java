@@ -58,7 +58,7 @@ public class DjangoOrmScanner extends AbstractScanner {
     /** Base classes of libraries that are models themselves. Pydantic also has a {@code BaseModel}, which isn't one. */
     private static final Pattern LIBRARY_MODEL = Pattern.compile("(?!BaseModel$)\\w+Model|Abstract(?:Base)?User|PolymorphicMPTTModel");
     private static final Pattern USER_BASE = Pattern.compile("Abstract(?:Base)?User");
-    private static final Pattern FIELD = Pattern.compile("^(?:\\w+\\.)*(\\w*(?:Field|ForeignKey|ParentalKey))\\s*(?:\\[[^(]*\\]\\s*)?(\\()");
+    private static final Pattern FIELD = Pattern.compile("^(?:\\w+\\.)*(\\w+Field|\\w*ForeignKey|ParentalKey)\\s*(?:\\[[^(]*\\]\\s*)?(\\()");
     private static final Pattern NULLABLE = Pattern.compile("\\bnull\\s*=\\s*True");
     private static final Pattern PRIMARY = Pattern.compile("\\bprimary_key\\s*=\\s*True");
     private static final Pattern NOT_DJANGO = Pattern.compile("from sqlalchemy[. ]|declarative_base\\(\\)|from sqlmodel import");
@@ -139,6 +139,7 @@ public class DjangoOrmScanner extends AbstractScanner {
 
         private ScanResult result() {
             classes.stream().filter(type -> isModel(type, new HashSet<>()) && !isOption(type, "abstract") && !isOption(type, "proxy"))
+                .filter(type -> extendsDjango(type, new HashSet<>()) || hasFields(type))
                 .forEach(this::read);
             log.info("Found {} Django models and {} relationships", entities.size(), relationships.size());
             return buildSuccessResult(List.of(), List.of(), List.of(), List.of(), entities, relationships, List.of());
@@ -149,6 +150,16 @@ public class DjangoOrmScanner extends AbstractScanner {
                 PythonClass known = MODEL.contains(base) ? null : byName.get(lastPart(base));
                 return known == null ? MODEL.contains(base) || LIBRARY_MODEL.matcher(lastPart(base)).matches() : isModel(known, seen);
             });
+        }
+
+        private boolean extendsDjango(PythonClass type, Set<String> seen) {
+            return seen.add(type.name()) && type.bases().stream().anyMatch(base -> MODEL.contains(base)
+                || byName.containsKey(lastPart(base)) && extendsDjango(byName.get(lastPart(base)), seen));
+        }
+
+        /** Base classes of other libraries can also end with "Model", but their fields aren't those of Django. */
+        private boolean hasFields(PythonClass type) {
+            return assignments(type, new HashSet<>()).stream().anyMatch(assignment -> FIELD.matcher(assignment.value()).find());
         }
 
         private void read(PythonClass type) {

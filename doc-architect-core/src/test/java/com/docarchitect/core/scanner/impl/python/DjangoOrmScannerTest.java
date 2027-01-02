@@ -280,6 +280,15 @@ class DjangoOrmScannerTest extends ScannerTestBase {
                 \"""
                 email = models.EmailField(unique=True)
             """);
+        createFile("editor/models.py", """
+            from pydantic import BaseModel as UnsafeBaseModel
+
+            class StrictModel(UnsafeBaseModel):
+                size: int = Field(default=1)
+
+            class Block(StrictModel):
+                name: str = Field(alias="n")
+            """);
         createFile("order/models/order.py", """
             from django.db import models
             from ..core.models import Dated
