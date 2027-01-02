@@ -10,6 +10,7 @@ import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.Scanner;
 import com.docarchitect.core.scanner.ServiceDirectories;
 import com.docarchitect.core.scanner.deployment.DeploymentBuilder;
+import com.docarchitect.core.util.TableMerger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -26,6 +27,8 @@ import java.util.stream.Stream;
  * Runs the scanners on a project and combines their results into one architecture model.
  */
 final class ProjectScanner {
+
+    private static final String SQL_SCANNER = "sql-migration";
 
     static final String DEFAULT_CONFIG_FILE = "docarchitect.yaml";
 
@@ -429,6 +432,7 @@ final class ProjectScanner {
         List<ApiEndpoint> allApiEndpoints = new ArrayList<>();
         List<MessageFlow> allMessageFlows = new ArrayList<>();
         List<DataEntity> allDataEntities = new ArrayList<>();
+        List<DataEntity> sqlTables = new ArrayList<>();
         List<Relationship> allRelationships = new ArrayList<>();
 
         for (ScanResult result : scanResults.values()) {
@@ -437,10 +441,14 @@ final class ProjectScanner {
                 allDependencies.addAll(result.dependencies());
                 allApiEndpoints.addAll(result.apiEndpoints());
                 allMessageFlows.addAll(result.messageFlows());
-                allDataEntities.addAll(result.dataEntities());
+                (result.scannerId().equals(SQL_SCANNER) ? sqlTables : allDataEntities).addAll(result.dataEntities());
                 allRelationships.addAll(result.relationships());
             }
         }
+
+        TableMerger tables = TableMerger.merge(allDataEntities, sqlTables, allRelationships);
+        allDataEntities = new ArrayList<>(tables.entities());
+        allRelationships = new ArrayList<>(tables.relationships());
 
         // Deduplicate components, dependencies, etc. by unique keys
         allComponents = deduplicateByKey(allComponents, Component::id);

@@ -56,6 +56,9 @@ Settings in Docker Compose, Kubernetes, `.env` files and mounted files such as `
 [ADR-030](adrs/030-routes-and-blind-spots.md) and [ADR-031](adrs/031-measure-with-open-source-systems.md) explain the choices. The
 [benchmark](https://github.com/emilholmegaard/doc-architect/tree/main/benchmark) measures the result with twelve open source systems.
 
+Tables from SQL files are the ones that are left after all files of a directory have run in order, so later changes count. An
+exported schema, such as the result of `pg_dump --schema-only`, works too. A table that is in SQL and in code is shown once.
+
 ## Package dependencies
 
 Six scanners read the imports in Java, Python, C#, Go, JavaScript/TypeScript and PHP, and report which packages use each other.

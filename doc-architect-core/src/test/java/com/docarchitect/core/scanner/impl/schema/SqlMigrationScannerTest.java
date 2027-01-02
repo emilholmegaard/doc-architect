@@ -213,4 +213,74 @@ CREATE TABLE IF NOT EXISTS settings (
         // Then: Should return false
         assertThat(applies).isFalse();
     }
+
+    @Test
+    void scan_withLaterMigrations_returnsTheTablesAtTheEnd() throws IOException {
+        createFile("migrations/V1__start.sql", """
+            CREATE TABLE users (id BIGINT, name VARCHAR(50) NOT NULL, age INT); /* several
+            lines */
+            CREATE TABLE gone (id INT PRIMARY KEY);
+            CREATE TABLE members (user_id INT REFERENCES Users, team_id INT, price DECIMAL(10, 2), PRIMARY KEY (user_id, team_id));
+            """);
+        createFile("migrations/V10__last.sql", """
+            ALTER TABLE people DROP COLUMN age, ADD COLUMN boss_id BIGINT;
+            ALTER TABLE ONLY public.people ADD CONSTRAINT boss FOREIGN KEY (boss_id) REFERENCES public."people"(id) ON DELETE CASCADE;
+            DROP TABLE IF EXISTS gone;
+            """);
+        createFile("migrations/V2__rename.sql", """
+            ALTER TABLE users RENAME TO people;
+            ALTER TABLE people RENAME COLUMN name TO full_name;
+            """);
+        createFile("migrations/U10__last.sql", "DROP TABLE people;");
+        createFile("goose/1_settings.sql", """
+            -- +goose Up
+            CREATE TABLE settings (key VARCHAR(10) PRIMARY KEY, value TEXT, KEY by_value (value));
+            -- +goose Down
+            DROP TABLE settings;
+            """);
+        createFile("tools/copy.sql", "CREATE TABLE copied AS (SELECT 1); SELECT 'CREATE TABLE AS', (1);");
+        createFile("tools/reset.sql", "DROP TABLE settings;");
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(table -> table.name() + " [" + table.primaryKey() + "] "
+            + table.fields().stream().map(f -> f.name() + ":" + f.dataType() + (f.nullable() ? "?" : "")).toList())
+            .containsExactlyInAnyOrder(
+                "people [id] [id:BIGINT?, full_name:VARCHAR(50), boss_id:BIGINT?]",
+                "members [user_id, team_id] [user_id:INT?, team_id:INT?, price:DECIMAL(10, 2)?]",
+                "settings [key] [key:VARCHAR(10), value:TEXT?]");
+        assertThat(result.relationships()).extracting(r -> r.description()).containsExactlyInAnyOrder(
+            "Foreign key: members.user_id -> people.id", "Foreign key: people.boss_id -> people.id");
+    }
+
+    @Test
+    void scan_withTheSameTableInSeveralDirectories_returnsItOnce() throws IOException {
+        createFile("mysql/1.sql", "CREATE TABLE users (id INT, name TEXT, mail TEXT);");
+        createFile("postgres/1.sql", "CREATE TABLE Users (id INT, name TEXT, mail TEXT, age INT);");
+        createFile("shipping/1.sql", "CREATE TABLE users (number INT, street TEXT, city TEXT);");
+
+        assertThat(scanner.scan(context).dataEntities()).extracting(table -> table.name() + " " + table.fields().size())
+            .containsExactlyInAnyOrder("Users 4", "users 3");
+    }
+
+    @Test
+    void scan_withExportedSchema_findsKeysOutsideTheTable() throws IOException {
+        createFile("schema.sql", """
+            CREATE TABLE public.orders (
+                id integer NOT NULL,
+                label character varying(255) DEFAULT 'a, b; (c'::character varying
+            );
+            CREATE TABLE public.lines (number integer NOT NULL, order_id integer);
+            ALTER TABLE ONLY public.lines
+                ADD CONSTRAINT lines_pkey PRIMARY KEY (number);
+            ALTER TABLE ONLY public.lines
+                ADD CONSTRAINT lines_fk FOREIGN KEY (order_id) REFERENCES public.orders(id);
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(table -> table.name() + " " + table.primaryKey() + " " + table.fields().size())
+            .containsExactlyInAnyOrder("orders id 2", "lines number 2");
+        assertThat(result.relationships()).extracting(r -> r.description()).containsExactly("Foreign key: lines.order_id -> orders.id");
+    }
 }

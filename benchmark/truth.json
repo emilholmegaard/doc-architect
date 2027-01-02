@@ -84,7 +84,7 @@
  "plausible": {
   "about": "Plausible: Elixir, Phoenix, Ecto",
   "endpoints": 246,
-  "entities": 62
+  "entities": 80
  },
  "bookstack": {
   "about": "BookStack: PHP, Laravel",

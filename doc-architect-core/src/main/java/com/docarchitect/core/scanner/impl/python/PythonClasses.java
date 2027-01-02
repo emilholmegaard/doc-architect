@@ -1,0 +1,143 @@
+package com.docarchitect.core.scanner.impl.python;
+
+import com.docarchitect.core.scanner.base.SourceText;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Reads the classes of a Python file with the assignments in them. Python ends a class by indentation, not with a bracket.
+ */
+final class PythonClasses {
+
+    private static final Pattern CLASS = Pattern.compile("^class\\s+(\\w+)\\s*(?:\\[[^\\]]*\\]\\s*)?(\\()?");
+    private static final Pattern ASSIGNMENT = Pattern.compile("^(\\w+)\\s*(?::[^=]+)?=(?!=)\\s*(.+)", Pattern.DOTALL);
+
+    /**
+     * An assignment in the body of a class, such as {@code name = models.CharField(max_length=10)}.
+     *
+     * @param name variable
+     * @param value expression
+     */
+    record Assignment(String name, String value) {
+    }
+
+    /**
+     * A class.
+     *
+     * @param name name
+     * @param bases base classes as written, without type parameters and named arguments
+     * @param assignments assignments directly in its body, not in methods
+     * @param inner classes directly in its body, such as {@code Meta}
+     */
+    record PythonClass(String name, List<String> bases, List<Assignment> assignments, List<PythonClass> inner) {
+    }
+
+    private record Line(int indent, String text) {
+    }
+
+    private record Open(int indent, PythonClass type) {
+    }
+
+    private PythonClasses() {
+        // Utility class
+    }
+
+    /**
+     * Reads a file.
+     *
+     * @param source Python code
+     * @return classes at the top level, and in conditions and functions
+     */
+    static List<PythonClass> read(String source) {
+        List<PythonClass> result = new ArrayList<>();
+        // Blocks around the current line. The type is null for methods, conditions and loops.
+        Deque<Open> blocks = new ArrayDeque<>();
+        for (Line line : lines(source)) {
+            while (!blocks.isEmpty() && blocks.peek().indent() >= line.indent()) {
+                blocks.pop();
+            }
+            PythonClass around = blocks.isEmpty() ? null : blocks.peek().type();
+            Matcher type = CLASS.matcher(line.text());
+            if (type.find()) {
+                PythonClass found = new PythonClass(type.group(1), type.group(2) == null ? List.of() : bases(line.text(), type.start(2)),
+                    new ArrayList<>(), new ArrayList<>());
+                (around == null ? result : around.inner()).add(found);
+                blocks.push(new Open(line.indent(), found));
+            } else if (line.text().endsWith(":")) {
+                blocks.push(new Open(line.indent(), null));
+            } else if (around != null) {
+                Matcher assignment = ASSIGNMENT.matcher(line.text());
+                if (assignment.find()) {
+                    around.assignments().add(new Assignment(assignment.group(1), assignment.group(2).trim()));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static List<String> bases(String text, int open) {
+        return SourceText.arguments(text, open).stream().filter(base -> !base.contains("="))
+            .map(base -> base.replaceFirst("\\s*\\[.*", "")).toList();
+    }
+
+    /** Joins lines that belong together, and leaves out comments and the content of texts over several lines. */
+    private static List<Line> lines(String source) {
+        List<Line> result = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        int indent = 0;
+        int depth = 0;
+        int i = 0;
+        boolean atStart = true;
+        while (i < source.length()) {
+            char c = source.charAt(i);
+            if (atStart && depth == 0 && (c == ' ' || c == '\t')) {
+                indent += c == '\t' ? 8 : 1;
+                i++;
+                continue;
+            }
+            if (c == '\n' && depth == 0) {
+                if (!text.toString().isBlank()) {
+                    result.add(new Line(indent, text.toString().strip()));
+                }
+                text.setLength(0);
+                indent = 0;
+                atStart = true;
+                i++;
+                continue;
+            }
+            atStart = false;
+            if (c == '#') {
+                int end = source.indexOf('\n', i);
+                i = end < 0 ? source.length() : end;
+            } else if (c == '\\' && i + 1 < source.length() && (source.charAt(i + 1) == '\n' || source.charAt(i + 1) == '\r')) {
+                i = source.indexOf('\n', i) < 0 ? source.length() : source.indexOf('\n', i) + 1;
+                text.append(' ');
+            } else if (source.startsWith("\"\"\"", i) || source.startsWith("'''", i)) {
+                int end = source.indexOf(source.substring(i, i + 3), i + 3);
+                i = end < 0 ? source.length() : end + 3;
+                text.append("\"\"");
+            } else if (c == '"' || c == '\'') {
+                int end = i + 1;
+                while (end < source.length() && source.charAt(end) != c && source.charAt(end) != '\n') {
+                    end += source.charAt(end) == '\\' ? 2 : 1;
+                }
+                end = Math.min(source.length(), end + 1);
+                text.append(source, i, end);
+                i = end;
+            } else {
+                depth += "([{".indexOf(c) >= 0 ? 1 : ")]}".indexOf(c) >= 0 && depth > 0 ? -1 : 0;
+                text.append(c);
+                i++;
+            }
+        }
+        if (!text.toString().isBlank()) {
+            result.add(new Line(indent, text.toString().strip()));
+        }
+        return result;
+    }
+}

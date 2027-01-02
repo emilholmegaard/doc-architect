@@ -1,6 +1,7 @@
 package com.docarchitect.core.scanner.impl.python;
 
 import com.docarchitect.core.model.DataEntity;
+import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerTestBase;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,8 +75,8 @@ class DjangoOrmScannerTest extends ScannerTestBase {
         // Then: Should extract all entities
         assertThat(result.success()).isTrue();
         assertThat(result.dataEntities()).hasSize(3);
-        // TODO: Fix relationship detection in Django scanner
-        // assertThat(result.relationships()).isNotEmpty();
+        assertThat(result.relationships()).extracting(Relationship::description)
+            .containsExactlyInAnyOrder("Foreign key: Book.author_id -> Author", "Many to many: Category.books -> Book");
     }
 
     @Test
@@ -257,5 +258,77 @@ class DjangoOrmScannerTest extends ScannerTestBase {
         assertThat(result.dataEntities())
             .extracting(DataEntity::componentId)
             .containsExactlyInAnyOrder("Product", "User");
+    }
+
+    @Test
+    void scan_withBaseClassesInOtherFiles_keepsTheFieldsOfEachModelApart() throws IOException {
+        createFile("core/models.py", """
+            from django.db import models
+
+            class Dated(models.Model):
+                created_at = models.DateTimeField(auto_now_add=True)  # when (roughly)
+
+                class Meta:
+                    abstract = True
+            """);
+        createFile("account/models.py", """
+            from django.contrib.auth.models import AbstractBaseUser
+
+            class User(AbstractBaseUser, Dated):
+                \"""Someone who
+                buys = models.CharField()
+                \"""
+                email = models.EmailField(unique=True)
+            """);
+        createFile("editor/models.py", """
+            from pydantic import BaseModel as UnsafeBaseModel
+
+            class StrictModel(UnsafeBaseModel):
+                size: int = Field(default=1)
+
+            class Block(StrictModel):
+                name: str = Field(alias="n")
+            """);
+        createFile("order/models/order.py", """
+            from django.db import models
+            from ..core.models import Dated
+
+            class Status(models.TextChoices):
+                NEW = "new"
+
+            class Order(Dated):
+                user = models.ForeignKey(
+                    settings.AUTH_USER_MODEL,
+                    null=True,
+                    on_delete=models.SET_NULL,
+                )
+                parent = models.ForeignKey("self", on_delete=models.CASCADE)
+                shop = models.OneToOneField(to="shop.Shop", primary_key=True, on_delete=models.CASCADE)
+                total: "models.BigIntegerField[int, int]" = models.BigIntegerField()
+
+                class Meta:
+                    db_table = "orders"
+
+                def save(self):
+                    local = models.CharField()
+
+            class GiftOrder(Order):
+                note = models.TextField()
+
+            class OldOrder(Order):
+                class Meta:
+                    proxy = True
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(table -> table.name() + " [" + table.primaryKey() + "] "
+            + table.fields().stream().map(f -> f.name() + ":" + f.dataType() + (f.nullable() ? "?" : "")).toList())
+            .containsExactlyInAnyOrder(
+                "user [id] [id:AutoField, email:VARCHAR, created_at:DATETIME]",
+                "orders [shop_id] [user_id:ForeignKey?, parent_id:ForeignKey, shop_id:OneToOneField, total:BIGINT, created_at:DATETIME]",
+                "gift_order [orders_ptr_id] [orders_ptr_id:AutoField, note:VARCHAR]");
+        assertThat(result.relationships()).extracting(r -> r.sourceId() + " -> " + r.targetId())
+            .containsExactlyInAnyOrder("Order -> User", "Order -> Order", "Order -> Shop", "GiftOrder -> Order");
     }
 }

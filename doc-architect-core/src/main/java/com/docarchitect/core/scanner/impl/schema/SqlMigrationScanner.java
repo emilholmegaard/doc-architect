@@ -2,7 +2,6 @@ package com.docarchitect.core.scanner.impl.schema;
 
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Relationship;
-import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
@@ -11,7 +10,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.docarchitect.core.util.Technologies;
@@ -26,7 +24,7 @@ import com.docarchitect.core.util.Technologies;
  * <p><b>Parsing Strategy:</b>
  * <ol>
  *   <li>Locate SQL migration files using pattern matching</li>
- *   <li>Parse CREATE TABLE statements using regex</li>
+ *   <li>Replay CREATE, ALTER and DROP TABLE of each directory in order, see {@link SqlTables}</li>
  *   <li>Extract column definitions with data types</li>
  *   <li>Detect foreign key constraints → Relationship records</li>
  *   <li>Support multiple SQL dialects (PostgreSQL, MySQL, etc.)</li>
@@ -42,7 +40,7 @@ import com.docarchitect.core.util.Technologies;
  *
  * <p><b>Supported SQL Constructs:</b>
  * <ul>
- *   <li>CREATE TABLE statements</li>
+ *   <li>CREATE TABLE, ALTER TABLE and DROP TABLE statements, also in an exported schema such as {@code pg_dump --schema-only}</li>
  *   <li>Column definitions with types, constraints (NOT NULL, PRIMARY KEY)</li>
  *   <li>FOREIGN KEY constraints (inline and separate)</li>
  *   <li>PRIMARY KEY constraints</li>
@@ -100,54 +98,12 @@ public class SqlMigrationScanner extends AbstractRegexScanner {
     private static final String PATTERN_DB_DIR = "**/db/*.sql";
     private static final String PATTERN_ALL_SQL = "**/*.sql";
 
-    // File Extensions
     private static final String SQL_EXTENSION = ".sql";
-
-    // SQL Keywords
-    private static final String KEYWORD_PRIMARY_KEY = "PRIMARY KEY";
-    private static final String KEYWORD_FOREIGN_KEY = "FOREIGN KEY";
-    private static final String KEYWORD_CONSTRAINT = "CONSTRAINT";
-    private static final String KEYWORD_UNIQUE = "UNIQUE";
-    private static final String KEYWORD_CHECK = "CHECK";
-    private static final String KEYWORD_INDEX = "INDEX";
-    private static final String KEYWORD_NOT_NULL = "NOT NULL";
-
-    // Comment Patterns
-    private static final String COMMENT_SINGLE_LINE = "--";
-    private static final String COMMENT_MULTI_START = "/*";
-    private static final String COMMENT_MULTI_END = "*/";
-
-    // Component Types
-    private static final String COMPONENT_TYPE_TABLE = "table";
-    private static final String DESCRIPTION_PREFIX = "Database table: ";
-
-    // Default Values
-    private static final String DEFAULT_PK_COLUMN = "id";
     private static final String TECHNOLOGY_SQL = "SQL";
 
-    // Regex pattern for CREATE TABLE statements
-    private static final Pattern CREATE_TABLE_PATTERN = Pattern.compile(
-        "CREATE\\s+TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?\\s+(?:`?\"?(\\w+)`?\"?)\\s*\\(([^;]+)\\)",
-        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
-    );
-
-    // Regex pattern for column definitions
-    private static final Pattern COLUMN_PATTERN = Pattern.compile(
-        "^\\s*(?:`?\"?(\\w+)`?\"?)\\s+([A-Z][A-Z0-9_()\\s,]+?)(?:\\s+(NOT\\s+NULL|PRIMARY\\s+KEY|UNIQUE))*(?:,|$)",
-        Pattern.CASE_INSENSITIVE | Pattern.MULTILINE
-    );
-
-    // Regex pattern for foreign key constraints
-    private static final Pattern FOREIGN_KEY_PATTERN = Pattern.compile(
-        "FOREIGN\\s+KEY\\s*\\((?:`?\"?(\\w+)`?\"?)\\)\\s+REFERENCES\\s+(?:`?\"?(\\w+)`?\"?)\\s*\\((?:`?\"?(\\w+)`?\"?)\\)",
-        Pattern.CASE_INSENSITIVE
-    );
-
-    // Regex pattern for primary key constraints (separate from column definition)
-    private static final Pattern PRIMARY_KEY_PATTERN = Pattern.compile(
-        "PRIMARY\\s+KEY\\s*\\((?:`?\"?(\\w+)`?\"?)\\)",
-        Pattern.CASE_INSENSITIVE
-    );
+    /** Files with a number belong to the history of a database. Others can be scripts that clean up. */
+    private static final Pattern NUMBERED = Pattern.compile("^[Vv]?\\d.*");
+    private static final Pattern NUMBER = Pattern.compile("\\d+");
 
     @Override
     public String getId() {
@@ -195,21 +151,31 @@ public class SqlMigrationScanner extends AbstractRegexScanner {
 
         // Find all SQL migration files
         List<Path> sqlFiles = context.findFiles(PATTERN_ALL_SQL)
-            .filter(file -> !isUndo(file) && !hasSchema(file, context.rootPath())).toList();
+            .filter(file -> !isUndo(file) && !hasSchema(file, context.rootPath()))
+            .sorted(Comparator.comparing(SqlMigrationScanner::order)).toList();
 
         if (sqlFiles.isEmpty()) {
             log.warn("No SQL migration files found in project");
             return emptyResult();
         }
 
+        // Each directory is a database of its own, because projects often have one for each kind of database
+        Map<Path, SqlTables> databases = new LinkedHashMap<>();
         for (Path sqlFile : sqlFiles) {
+            String name = sqlFile.getFileName().toString();
             try {
-                parseSqlFile(sqlFile, dataEntities, relationships);
-            } catch (Exception e) {
-                log.warn("Failed to parse SQL file: {} - {}", sqlFile, e.getMessage());
-                // Continue processing other files
+                databases.computeIfAbsent(sqlFile.getParent(), directory -> new SqlTables())
+                    .run(name.replace(SQL_EXTENSION, ""), readFileContent(sqlFile), NUMBERED.matcher(name).matches());
+            } catch (IOException e) {
+                log.warn("Failed to read SQL file: {} - {}", sqlFile, e.getMessage());
             }
         }
+        for (SqlTables database : databases.values()) {
+            database.entities().forEach(table -> addOnce(table, dataEntities));
+            relationships.addAll(database.relationships(TECHNOLOGY_SQL));
+        }
+
+        relationships = relationships.stream().distinct().toList();
 
         log.info("Found {} tables and {} foreign key relationships across {} SQL files",
             dataEntities.size(), relationships.size(), sqlFiles.size());
@@ -225,9 +191,40 @@ public class SqlMigrationScanner extends AbstractRegexScanner {
         );
     }
 
+    /** Adds a table, unless it is there from another directory: for another kind of database, or as an older copy. */
+    private static void addOnce(DataEntity table, List<DataEntity> tables) {
+        for (int i = 0; i < tables.size(); i++) {
+            if (isSame(table, tables.get(i))) {
+                if (table.fields().size() > tables.get(i).fields().size()) {
+                    tables.set(i, table);
+                }
+                return;
+            }
+        }
+        tables.add(table);
+    }
+
+    /** Services can have different tables with the same name. Those have few columns in common. */
+    private static boolean isSame(DataEntity one, DataEntity other) {
+        if (!one.name().equalsIgnoreCase(other.name())) {
+            return false;
+        }
+        Set<String> all = columns(one);
+        Set<String> common = columns(other);
+        int total = all.size() + common.size();
+        common.retainAll(all);
+        return 3 * common.size() >= total - common.size() || total == 0;
+    }
+
+    private static Set<String> columns(DataEntity table) {
+        Set<String> names = new HashSet<>();
+        table.fields().forEach(field -> names.add(field.name().toLowerCase(Locale.ROOT)));
+        return names;
+    }
+
     /** Files that take a migration back create the tables that it removed. */
     private static boolean isUndo(Path file) {
-        return file.getFileName().toString().matches("(?i)(.*[._])?down\\.sql");
+        return file.getFileName().toString().matches("(?i)(.*[._])?down\\.sql|U\\d.*__.*\\.sql");
     }
 
     /** Prisma and Diesel have the current tables in a schema. Their migrations also have the tables that are gone. */
@@ -240,172 +237,8 @@ public class SqlMigrationScanner extends AbstractRegexScanner {
         return false;
     }
 
-    /**
-     * Parses a single SQL migration file and extracts table definitions.
-     *
-     * @param sqlFile path to SQL file
-     * @param dataEntities list to add discovered tables
-     * @param relationships list to add discovered foreign key relationships
-     * @throws IOException if file cannot be read
-     */
-    private void parseSqlFile(Path sqlFile, List<DataEntity> dataEntities,
-                              List<Relationship> relationships) throws IOException {
-        String content = readFileContent(sqlFile);
-        String componentId = sqlFile.getFileName().toString().replace(SQL_EXTENSION, "");
-
-        // Remove SQL comments
-        content = removeComments(content);
-
-        // Extract CREATE TABLE statements
-        Matcher tableMatcher = CREATE_TABLE_PATTERN.matcher(content);
-
-        while (tableMatcher.find()) {
-            String tableName = tableMatcher.group(1);
-            String tableBody = tableMatcher.group(2);
-
-            // Extract columns
-            List<DataEntity.Field> fields = extractColumns(tableBody);
-
-            // Extract primary key
-            String primaryKey = extractPrimaryKey(tableBody, fields);
-
-            // Create data entity for this table
-            DataEntity entity = new DataEntity(
-                componentId,
-                tableName,
-                COMPONENT_TYPE_TABLE,
-                fields,
-                primaryKey,
-                DESCRIPTION_PREFIX + tableName
-            );
-
-            dataEntities.add(entity);
-            log.debug("Found table: {} with {} columns", tableName, fields.size());
-
-            // Extract foreign key relationships
-            extractForeignKeys(tableBody, tableName, relationships);
-        }
-    }
-
-    /**
-     * Removes SQL comments from content.
-     *
-     * @param content SQL content
-     * @return content without comments
-     */
-    private String removeComments(String content) {
-        // Remove single-line comments (-- comment)
-        content = content.replaceAll("--[^\n]*", "");
-        // Remove multi-line comments (/* comment */)
-        content = content.replaceAll("/\\*.*?\\*/", "");
-        return content;
-    }
-
-    /**
-     * Extracts column definitions from a CREATE TABLE body.
-     *
-     * @param tableBody table body content
-     * @return list of extracted fields
-     */
-    private List<DataEntity.Field> extractColumns(String tableBody) {
-        List<DataEntity.Field> fields = new ArrayList<>();
-
-        // Split by commas (simple approach, may not handle all edge cases)
-        String[] lines = tableBody.split("\n");
-
-        for (String line : lines) {
-            line = line.trim();
-
-            // Skip constraint definitions
-            if (line.toUpperCase().startsWith(KEYWORD_PRIMARY_KEY) ||
-                line.toUpperCase().startsWith(KEYWORD_FOREIGN_KEY) ||
-                line.toUpperCase().startsWith(KEYWORD_CONSTRAINT) ||
-                line.toUpperCase().startsWith(KEYWORD_UNIQUE) ||
-                line.toUpperCase().startsWith(KEYWORD_CHECK) ||
-                line.toUpperCase().startsWith(KEYWORD_INDEX) ||
-                line.isEmpty()) {
-                continue;
-            }
-
-            // Extract column name and type
-            String[] parts = line.split("\\s+", 3);
-            if (parts.length >= 2) {
-                String columnName = parts[0].replaceAll("[`'\"]", "").replaceAll(",$", "");
-                String columnType = parts[1].replaceAll(",$", "");
-
-                // Determine if nullable
-                boolean nullable = !line.toUpperCase().contains(KEYWORD_NOT_NULL);
-
-                DataEntity.Field field = new DataEntity.Field(
-                    columnName,
-                    columnType,
-                    nullable,
-                    null
-                );
-                fields.add(field);
-            }
-        }
-
-        return fields;
-    }
-
-    /**
-     * Extracts primary key from table definition.
-     *
-     * @param tableBody table body content
-     * @param fields list of fields
-     * @return primary key column name or null
-     */
-    private String extractPrimaryKey(String tableBody, List<DataEntity.Field> fields) {
-        // Check for separate PRIMARY KEY constraint
-        Matcher pkMatcher = PRIMARY_KEY_PATTERN.matcher(tableBody);
-        if (pkMatcher.find()) {
-            return pkMatcher.group(1);
-        }
-
-        // Check for inline PRIMARY KEY in column definition
-        for (String line : tableBody.split("\n")) {
-            if (line.toUpperCase().contains(KEYWORD_PRIMARY_KEY)) {
-                String[] parts = line.trim().split("\\s+");
-                if (parts.length > 0) {
-                    return parts[0].replaceAll("[`'\",]", "");
-                }
-            }
-        }
-
-        // Default to 'id' if it exists
-        return fields.stream()
-            .filter(f -> DEFAULT_PK_COLUMN.equalsIgnoreCase(f.name()))
-            .findFirst()
-            .map(DataEntity.Field::name)
-            .orElse(null);
-    }
-
-    /**
-     * Extracts foreign key relationships from table definition.
-     *
-     * @param tableBody table body content
-     * @param tableName source table name
-     * @param relationships list to add discovered relationships
-     */
-    private void extractForeignKeys(String tableBody, String tableName, List<Relationship> relationships) {
-        Matcher fkMatcher = FOREIGN_KEY_PATTERN.matcher(tableBody);
-
-        while (fkMatcher.find()) {
-            String columnName = fkMatcher.group(1);
-            String referencedTable = fkMatcher.group(2);
-            String referencedColumn = fkMatcher.group(3);
-
-            Relationship relationship = new Relationship(
-                tableName,
-                referencedTable,
-                RelationshipType.DEPENDS_ON,
-                "Foreign key: " + tableName + "." + columnName + " -> " + referencedTable + "." + referencedColumn,
-                TECHNOLOGY_SQL
-            );
-
-            relationships.add(relationship);
-            log.debug("Found foreign key: {} -> {}", tableName, referencedTable);
-        }
+    /** Orders files as the migration tools do: version 2 before version 10. */
+    private static String order(Path file) {
+        return NUMBER.matcher(file.toString()).replaceAll(number -> "0".repeat(Math.max(0, 20 - number.group().length())) + number.group());
     }
 }
