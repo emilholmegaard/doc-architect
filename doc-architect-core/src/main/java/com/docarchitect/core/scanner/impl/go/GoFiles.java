@@ -21,7 +21,11 @@ final class GoFiles {
     }
 
     static boolean isForTests(ScanContext context, Path file) {
-        return TEST_DIRECTORY.matcher(AbstractPackageDependencyScanner.relativePath(context, file)).matches();
+        return isForTests(AbstractPackageDependencyScanner.relativePath(context, file));
+    }
+
+    static boolean isForTests(String path) {
+        return TEST_DIRECTORY.matcher(path).matches();
     }
 
     static boolean isMigration(ScanContext context, Path file) {

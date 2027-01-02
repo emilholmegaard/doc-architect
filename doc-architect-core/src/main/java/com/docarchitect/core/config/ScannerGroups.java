@@ -89,6 +89,7 @@ public final class ScannerGroups {
             "go-package-dependencies",
             "go-http-router",
             "go-struct",
+            "go-mongodb",
             "grpc-service-go"
         )),
 
