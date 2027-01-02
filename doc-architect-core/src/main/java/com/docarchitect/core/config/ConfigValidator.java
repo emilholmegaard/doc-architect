@@ -22,7 +22,8 @@ import java.util.TreeSet;
 public final class ConfigValidator {
 
     private static final Map<String, Set<String>> KNOWN_KEYS = Map.ofEntries(
-        Map.entry("", Set.of("project", "repositories", "scanners", "generators", "output")),
+        Map.entry("", Set.of("project", "repositories", "scanners", "generators", "output", "findings")),
+        Map.entry("findings", Set.of("directory")),
         Map.entry("project", Set.of("name", "version", "description")),
         Map.entry("repositories", Set.of("name", "path")),
         Map.entry("scanners", Set.of("mode", "enabled", "groups", "config", "includeTestCode", "testCodePatterns")),
