@@ -224,7 +224,10 @@ class McpCommandTest {
                  "deployment": {"containers": [{"id": "api", "name": "api", "type": "SERVICE", "technology": "Spring"}], "relationships": []}}
                 """.formatted(name, library));
         }
-        Path findings = Files.createDirectories(systems.resolve("shop/findings"));
+        // Sokrates has an empty directory for notes, which comes before the findings
+        Files.createDirectories(systems.resolve("shop/sokrates/findings"));
+        Files.createDirectories(systems.resolve("bank/sokrates/findings"));
+        Path findings = Files.createDirectories(systems.resolve("shop/sokrates/reports/ai-insights"));
         Files.writeString(findings.resolve("trivy.json"), """
             {"scanner": "trivy", "analyzed_at": "today", "summary": "Packages.", "findings": [
               {"id": "1", "group": "packages", "title": "Old library", "severity": "high", "evidence": []}]}
