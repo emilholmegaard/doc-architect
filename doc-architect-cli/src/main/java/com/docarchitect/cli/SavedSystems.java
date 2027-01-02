@@ -4,6 +4,7 @@ import com.docarchitect.core.export.ModelJson;
 import com.docarchitect.core.model.ArchitectureModel;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -107,8 +108,18 @@ final class SavedSystems {
         Path system = directory.resolve(known);
         try (Stream<Path> paths = Files.walk(system, MAX_FINDINGS_DEPTH)) {
             return new FindingAnswers(paths.filter(Files::isDirectory)
-                .filter(path -> path.endsWith("findings") || path.endsWith("ai-insights")).sorted().findFirst()
+                .filter(path -> path.endsWith("findings") || path.endsWith("ai-insights"))
+                .filter(SavedSystems::hasJson).sorted().findFirst()
                 .orElseThrow(() -> new IOException("There are no findings of other tools for " + known + ".")));
+        }
+    }
+
+    /** Other tools also have directories with these names, for example an empty one for notes. */
+    private static boolean hasJson(Path directory) {
+        try (Stream<Path> files = Files.list(directory)) {
+            return files.anyMatch(file -> file.toString().endsWith(".json"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
