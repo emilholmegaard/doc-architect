@@ -247,7 +247,7 @@ class MermaidGeneratorTest {
     private String packageDiagram(Stream<String> dependencies) {
         List<Relationship> relationships = dependencies.map(dependency -> dependency.split(" > "))
             .map(ends -> new Relationship(ends[0], ends[1], RelationshipType.IMPORTS, null,
-                ends[0].contains("/") ? "Python" : "Java")).toList();
+                (ends[0] + ends[1]).contains("/") ? "Python" : "Java")).toList();
         ArchitectureModel model = new ArchitectureModel("Shop", "1.0", List.of(), List.of(), List.of(), relationships,
             List.of(), List.of(), List.of(), null, null);
         assertThat(generator.generate(model, DiagramType.DEPENDENCY_GRAPH, config).content()).doesNotContain("-.->");
@@ -264,7 +264,23 @@ class MermaidGeneratorTest {
         assertThat(diagram).contains("- `shop:com.shop.data` → `shop:com.shop.web` → `shop:com.shop.data`\n")
             .contains("## Project", "[\"api\"]", "[\"core.gen\"]")
             .contains("## shop", "[\"shop.web\"]", "[\"shop.data\"]", "[\"shop\"]", "([\"lib\"])")
-            .contains("p0 ==> p1", "p1 --> ").doesNotContain("## lib", "combined");
+            .contains("p0 <==> p1", "p1 --> ", "linkStyle 0 stroke:#d62728").doesNotContain("## lib", "combined");
+    }
+
+    @Test
+    void generate_packageDependencies_listsPairsAndLanguages() {
+        List<Relationship> relationships = List.of(
+            new Relationship("app/Jobs", "app/Models", RelationshipType.IMPORTS, "1 file: app/Jobs/A.php", "PHP"),
+            new Relationship("app/Models", "app/Jobs", RelationshipType.IMPORTS, "5 files: app/Models/B.php, c, d, ...", "PHP"),
+            new Relationship("js/a", "js/b", RelationshipType.IMPORTS, "1 file: js/a/x.js", "JavaScript"),
+            new Relationship("js/b", "js/c", RelationshipType.IMPORTS, "1 file: js/b/x.js", "JavaScript"),
+            new Relationship("js/c", "js/a", RelationshipType.IMPORTS, "1 file: js/c/x.js", "JavaScript"));
+        ArchitectureModel model = new ArchitectureModel("Shop", "1.0", List.of(), List.of(), List.of(), relationships,
+            List.of(), List.of(), List.of(), null, null);
+
+        assertThat(generator.generate(model, DiagramType.PACKAGE_DEPENDENCIES, config).content())
+            .contains("| `app/Models` | `app/Jobs` | 5 | 1 | `app/Jobs/A.php` |", "## Project (PHP)", "## Project (JavaScript)", "p0 ==> p1")
+            .doesNotContain("| `js/", "`...`");
     }
 
     @Test

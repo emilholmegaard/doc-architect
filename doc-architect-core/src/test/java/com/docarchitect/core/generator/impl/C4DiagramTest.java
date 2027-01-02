@@ -120,4 +120,27 @@ class C4DiagramTest {
         assertThat(new MermaidGenerator().generate(model, DiagramType.C4_CONTEXT, GeneratorConfig.defaults()).content())
             .contains("system -->|Uses| systems").doesNotContain("system -->|Uses| c_x1");
     }
+
+    @Test
+    void components_withCircularDependencies_highlightsThem() {
+        List<Component> few = List.of(part("a", "A", "orders/src"), part("b", "B", "orders/src"), part("c", "C", "orders/src"));
+        List<Relationship> relationships = List.of(new Relationship("b", "c", RelationshipType.DEPENDS_ON, null, null),
+            new Relationship("a", "b", RelationshipType.DEPENDS_ON, null, null), new Relationship("b", "a", RelationshipType.USES, null, null),
+            new Relationship("a", "b", RelationshipType.USES, null, null));
+        assertThat(generate(DiagramType.C4_COMPONENT, few, relationships))
+            .contains("c1 --> c2", "c0 <==>|2 / 1| c1", "linkStyle 1 stroke:#d62728", "Red arrows connect parts")
+            .doesNotContain("c1 --> c0", "c0 --> c1");
+        assertThat(generate(DiagramType.C4_COMPONENT, few, relationships.subList(0, 2))).doesNotContain("linkStyle", "Red arrows");
+
+        List<Component> many = new ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            many.add(part("j" + i, "Job" + i, "orders/app/Jobs"));
+            many.add(part("m" + i, "Model" + i, "orders/app/Models"));
+        }
+        assertThat(generate(DiagramType.C4_COMPONENT, many, List.of(
+            new Relationship("j1", "m1", RelationshipType.DEPENDS_ON, null, null),
+            new Relationship("j2", "m2", RelationshipType.DEPENDS_ON, null, null),
+            new Relationship("m3", "j3", RelationshipType.DEPENDS_ON, null, null))))
+            .contains("g0 <==>|2 / 1| g1", "linkStyle 0 ", "Red arrows connect directories", "package-dependencies.md");
+    }
 }

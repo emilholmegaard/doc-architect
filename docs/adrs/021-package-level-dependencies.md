@@ -54,4 +54,7 @@ with types such as `COMPOSITION` and `USAGE`.
 - A package that neither imports nor is imported isn't in the model. Its first dependency is therefore minor.
 - C# `global using` directives are left out, because they apply to a whole project.
 - Dependencies that only exist at runtime, for example through reflection or a dependency injection container, aren't found.
-- PHP keeps its own scanner, which reports classes. Ruby has none, because Rails loads classes without imports.
+- Ruby has no scanner, because Rails loads classes without imports.
+- PHP has had one since January 2027. Its older scanner still reports classes for the C4 component diagram.
+- Large applications can have one circle with most of their packages. Pairs that use each other directly are therefore listed on
+  their own, and `diff` also reports a new pair inside a known circle.

@@ -5,6 +5,7 @@ import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScanStatistics;
+import com.docarchitect.core.util.PackageUse;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -126,18 +127,20 @@ public abstract class AbstractPackageDependencyScanner extends AbstractScanner {
         }
 
         ImportResolver resolver = createResolver(context, files);
-        Map<String, Set<String>> targets = new TreeMap<>();
+        Map<String, Map<String, Set<String>>> targets = new TreeMap<>();
         for (SourceFile file : files) {
             for (String importedName : file.imports()) {
                 resolver.resolve(file, importedName)
                     .filter(target -> !target.equals(file.packageId()))
-                    .ifPresent(target -> targets.computeIfAbsent(file.packageId(), id -> new TreeSet<>()).add(target));
+                    .ifPresent(target -> targets.computeIfAbsent(file.packageId(), id -> new TreeMap<>())
+                        .computeIfAbsent(target, id -> new TreeSet<>()).add(relativePath(context, file.path())));
             }
         }
 
         List<Relationship> relationships = targets.entrySet().stream()
-            .flatMap(entry -> entry.getValue().stream().map(target -> new Relationship(
-                entry.getKey(), target, RelationshipType.IMPORTS, "Package dependency", technology())))
+            .flatMap(entry -> entry.getValue().entrySet().stream().map(target -> new Relationship(
+                entry.getKey(), target.getKey(), RelationshipType.IMPORTS,
+                PackageUse.describe(target.getValue()), technology())))
             .toList();
         log.info("Found {} package dependencies in {} files", relationships.size(), files.size());
         return buildSuccessResult(

@@ -85,5 +85,6 @@ com.docarchitect.core.scanner.impl.dotnet.DotNetServiceScanner
 com.docarchitect.core.scanner.impl.go.GoServiceScanner
 com.docarchitect.core.scanner.impl.javascript.JavaScriptServiceScanner
 com.docarchitect.core.scanner.impl.php.PhpServiceScanner
+com.docarchitect.core.scanner.impl.php.PhpPackageDependencyScanner
 com.docarchitect.core.scanner.impl.php.LaravelDeploymentScanner
 com.docarchitect.core.scanner.impl.ruby.RubyServiceScanner

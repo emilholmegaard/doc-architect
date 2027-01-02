@@ -20,6 +20,14 @@ import java.util.TreeSet;
  */
 public final class DependencyCycles {
 
+    /**
+     * Two components or packages that use each other.
+     *
+     * @param first ID that comes first in alphabetical order
+     * @param second the other ID
+     */
+    public record Pair(String first, String second) {}
+
     private final Map<String, Set<String>> targets = new TreeMap<>();
 
     /**
@@ -54,6 +62,20 @@ public final class DependencyCycles {
             groups.add(group);
         });
         return groups;
+    }
+
+    /**
+     * Returns the pairs that use each other directly. These are the circles that are easiest to understand and to remove,
+     * also if they are part of a large group.
+     *
+     * @return pairs with the IDs in alphabetical order, sorted
+     */
+    public List<Pair> pairs() {
+        List<Pair> pairs = new ArrayList<>();
+        targets.forEach((id, others) -> others.stream()
+            .filter(other -> id.compareTo(other) < 0 && targets.getOrDefault(other, Set.of()).contains(id))
+            .forEach(other -> pairs.add(new Pair(id, other))));
+        return pairs;
     }
 
     /**
