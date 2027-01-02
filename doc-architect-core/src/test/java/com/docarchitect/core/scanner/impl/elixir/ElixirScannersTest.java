@@ -58,7 +58,7 @@ class ElixirScannersTest extends ScannerTestBase {
 
     @Test
     void ecto_withAssociations_returnsTables() throws IOException {
-        createFile("lib/team.ex", "defmodule Shop.Team do\n  schema \"teams\" do\n    field :name, :string\n  end\nend");
+        createFile("lib/team.ex", "defmodule Shop.Team do\n  schema \"teams\" do\n    field :name, :string\n    timestamps()\n  end\nend");
         createFile("lib/member.ex", """
             defmodule Shop.Member do
               @primary_key {:code, :binary_id, autogenerate: true}
@@ -73,7 +73,7 @@ class ElixirScannersTest extends ScannerTestBase {
 
         ScanResult result = new EctoSchemaScanner().scan(context);
 
-        assertThat(tables(result)).containsExactlyInAnyOrder("teams [id] id::id, name:string?",
+        assertThat(tables(result)).containsExactlyInAnyOrder("teams [id] id::id, name:string?, inserted_at:naive_datetime, updated_at:naive_datetime",
             "members [code] code::binary_id, role:Ecto.Enum?, settings:embedded?, team_id:reference?, boss_code:reference?");
         assertThat(keys(result)).containsExactlyInAnyOrder("Foreign key: members.team_id -> teams",
             "Foreign key: members.boss_code -> members");

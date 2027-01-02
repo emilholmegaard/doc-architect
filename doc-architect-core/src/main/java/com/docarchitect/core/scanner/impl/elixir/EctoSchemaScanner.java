@@ -23,6 +23,7 @@ public class EctoSchemaScanner extends AbstractSourceScanner {
         "^\\s*(field|embeds_one|embeds_many)[\\s(]+:(\\w+)\\??(?:\\s*,\\s*([^\\n]+?))?\\)?\\s*$", Pattern.MULTILINE);
     private static final Pattern BELONGS_TO = Pattern.compile("^\\s*belongs_to[\\s(]+:(\\w+)\\s*,\\s*([\\w.]+)([^\\n]*)", Pattern.MULTILINE);
     private static final Pattern KEY_NAME = Pattern.compile("foreign_key:\\s*:(\\w+)");
+    private static final Pattern TIMESTAMPS = Pattern.compile("^\\s*timestamps\\b", Pattern.MULTILINE);
     private static final Pattern PRIMARY_KEY = Pattern.compile("@primary_key\\s+(?:\\{:(\\w+)\\s*,\\s*([^,]+)|(false))");
 
     @Override
@@ -88,6 +89,10 @@ public class EctoSchemaScanner extends AbstractSourceScanner {
                 fields.add(new DataEntity.Field(column, "reference", true, null));
                 findings.reference(table, column, reference.group(2));
             });
+            if (TIMESTAMPS.matcher(body).find()) {
+                fields.add(new DataEntity.Field("inserted_at", "naive_datetime", false, null));
+                fields.add(new DataEntity.Field("updated_at", "naive_datetime", false, null));
+            }
             findings.table(table, module, "table", fields, primaryKey, "Ecto schema: " + module);
         });
     }
