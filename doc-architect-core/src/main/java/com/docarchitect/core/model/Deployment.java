@@ -6,7 +6,8 @@ import java.util.List;
  * What runs when the system is deployed: services, apps, databases, caches, message brokers and external systems.
  *
  * <p>These are the containers of the C4 model, and not only Docker containers. Each one is a {@link Component}. Its
- * {@code repository} is the directory with its code, or null if the project has no code for it.</p>
+ * {@code repository} is the directory with its code, or null if the project has no code for it. It is
+ * also null for other processes of a service, such as its queue workers.</p>
  *
  * @param containers everything that runs, including external systems ({@link ComponentType#EXTERNAL})
  * @param relationships how the containers use each other. The IDs are those of the containers. Messages go from the

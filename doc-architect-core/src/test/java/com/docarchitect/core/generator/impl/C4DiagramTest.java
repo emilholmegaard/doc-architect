@@ -84,4 +84,40 @@ class C4DiagramTest {
         assertThat(generate(DiagramType.C4_COMPONENT, components, List.of())).contains("The diagram shows 40 of 50 parts.");
         assertThat(generate(DiagramType.C4_COMPONENT, List.of(), List.of())).contains("No parts inside the services were found.");
     }
+
+    @Test
+    void components_withManyParts_showsDirectories() {
+        List<Component> components = new ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            components.add(part("c" + i, "Controller" + i, "orders/app/Http/Controllers"));
+            components.add(part("m" + i, "Model" + i, i == 0 ? "orders/app" : "orders/app/Models"));
+        }
+
+        assertThat(generate(DiagramType.C4_COMPONENT, components, List.of(
+            new Relationship("c1", "m1", RelationshipType.DEPENDS_ON, null, null),
+            new Relationship("c2", "m2", RelationshipType.DEPENDS_ON, null, null),
+            new Relationship("m2", "m3", RelationshipType.DEPENDS_ON, null, null))))
+            .contains("<b>Other parts</b><br/>1 part\"", "<b>Http/Controllers</b><br/>60 parts", "<b>Models</b><br/>59 parts", "g1 --> g2",
+                "The 120 parts are grouped by directory in `orders/app`.")
+            .doesNotContain("Controller1<", "g2 --> g2");
+    }
+
+    @Test
+    void diagrams_withManyExternalSystems_groupThem() {
+        List<Component> containers = new ArrayList<>(DEPLOYMENT.containers());
+        List<Relationship> relationships = new ArrayList<>(DEPLOYMENT.relationships());
+        for (int i = 0; i < 9; i++) {
+            containers.add(new Component("x" + i, "x" + i, ComponentType.EXTERNAL, null, null, null, Map.of()));
+            relationships.add(new Relationship("web", "x" + i, RelationshipType.USES, null, null));
+        }
+        ArchitectureModel model = new ArchitectureModel("Shop", "1", null, null, null, null, null, null, null, null,
+            new Deployment(containers, relationships), null, null);
+
+        assertThat(new MermaidGenerator().generate(model, DiagramType.C4_CONTAINER, GeneratorConfig.defaults()).content())
+            .contains("subgraph systems_c_web[\"External systems of web\"]", "c_x3 ~~~ c_x4", "c_x5 ~~~ c_x6", "c_web --> systems_c_web",
+                "c_orders -->|HTTP| c_stripe")
+            .doesNotContain("c_x4 ~~~ c_x5", "c_web --> c_x1");
+        assertThat(new MermaidGenerator().generate(model, DiagramType.C4_CONTEXT, GeneratorConfig.defaults()).content())
+            .contains("system -->|Uses| systems").doesNotContain("system -->|Uses| c_x1");
+    }
 }

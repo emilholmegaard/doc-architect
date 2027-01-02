@@ -53,6 +53,24 @@ To support another technology, add a scanner that extends `AbstractServiceScanne
 
 If you choose groups, include `deployment` to read Docker Compose files and Kubernetes manifests.
 
+### Laravel
+
+Most Laravel projects have no Docker Compose file or manifest, so their configuration says what runs.
+
+| What is read | What it is used for |
+|--------------|---------------------|
+| `config/database.php` | Databases. Connections to the same host are one database. Laravel's standard connections only count if the code uses them |
+| Settings for the cache, sessions, queues and broadcasts, and Laravel Horizon | Redis and other servers |
+| `config/filesystems.php` and `config/mail.php` | Amazon S3, SFTP servers and mail services |
+| Other files in `config/`, and addresses in PHP files that use an HTTP client | External systems, named after their domain. If only the environment has the address, they have the name in the configuration |
+| Laravel Horizon or queued jobs, `routes/console.php`, Laravel Reverb | Queue workers, the scheduler and the websocket server |
+
+- Values come from the defaults in the code and from `.env.example`. `.env` isn't read, because it has secrets.
+- Queue workers and the scheduler have the same code as the application. The diagram only shows their main database and the servers
+  for queues, and not each external system again.
+- If a Compose file or manifest declares the same database, it is shown once. If it starts the code more than once, it also says
+  which processes there are.
+
 ### Kubernetes
 
 | What is read | What it is used for |
@@ -173,6 +191,7 @@ Group: `php`
 |----|---------|----------|
 | `composer-dependencies` | Composer Dependency Scanner | 10 |
 | `php-services` | PHP Service Scanner | 80 |
+| `laravel-deployment` | Laravel Deployment Scanner | 92 |
 | `php-internal-dependencies` | PHP Internal Dependency Scanner | 70 |
 | `laravel-api` | Laravel API Scanner | 50 |
 | `symfony-api` | Symfony API Scanner | 50 |

@@ -63,4 +63,6 @@ technology can't see this.
 - Connections that aren't in the code or configuration, such as addresses from a service registry at run time, are missing.
 - Names can differ between platforms, such as Docker Compose and Kubernetes. The builder merges two containers if they have the same
   code, or if each platform has only one database or broker of that product.
+- Frameworks such as Laravel have their connections in configuration instead of libraries. Scanners report them as resources, and
+  the processes that run the same code. What deployment files declare comes first.
 - Helm templates aren't read, because that needs Helm and the values of an environment.

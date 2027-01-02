@@ -236,6 +236,66 @@ class DeploymentBuilderTest extends ScannerTestBase {
             .extracting(Component::name).containsExactly("orders");
     }
 
+    /** An application as Laravel 12 creates it, with connections to two databases. */
+    private void createLaravelShop() throws IOException {
+        createFiles(Map.of(
+            "shop/artisan", "<?php define('LARAVEL_START', microtime(true));",
+            "shop/composer.json", """
+                {"name": "laravel/laravel", "type": "project", "require": {"laravel/framework": "^12.0", "mongodb/laravel-mongodb": "^5.0",
+                 "sentry/sentry-laravel": "^4.0"}}""",
+            "shop/resources/views/home.blade.php", "<html></html>",
+            "shop/config/database.php", """
+                <?php return ['default' => env('DB_CONNECTION', 'mysql'), 'connections' => [
+                    'mysql' => ['driver' => 'mysql', 'host' => env('DB_HOST')],
+                    'history' => ['driver' => 'mongodb', 'dsn' => env('HISTORY_DSN')]]];""",
+            "shop/config/horizon.php", "<?php return [];",
+            "shop/config/reverb.php", "<?php return [];",
+            "shop/config/payments.php", "<?php return ['url' => env('PAYMENTS_URL', 'https://api.acme-pay.com')];",
+            "shop/routes/console.php", "<?php Schedule::command('x')->daily();"));
+    }
+
+    @Test
+    void build_withLaravel_usesItsConfiguration() throws IOException {
+        createLaravelShop();
+
+        Deployment deployment = deployment();
+
+        assertThat(containers(deployment)).containsExactly("acme-pay.com: EXTERNAL null", "history: DATABASE MongoDB",
+            "Redis: CACHE Redis", "Sentry: EXTERNAL null", "shop: SERVICE Laravel", "shop database: DATABASE MySQL",
+            "shop queue workers: SERVICE Laravel Horizon", "shop scheduler: SERVICE Laravel",
+            "shop websocket server: SERVICE Laravel Reverb");
+        assertThat(connections(deployment)).containsExactlyInAnyOrder("shop USES acme-pay-com", "shop USES history",
+            "shop USES redis", "shop USES sentry", "shop USES shop-database", "shop CALLS shop-websocket-server",
+            "shop-queue-workers USES redis", "shop-queue-workers USES shop-database",
+            "shop-scheduler USES redis", "shop-scheduler USES shop-database");
+        assertThat(deployment.containers()).filteredOn(container -> container.metadata().containsKey(Deployment.ENTRY_POINT))
+            .extracting(Component::name).containsExactly("shop");
+    }
+
+    @Test
+    void build_withLaravelAndCompose_usesDeclaredContainers() throws IOException {
+        createLaravelShop();
+        createFiles(Map.of(
+            "docker-compose.yml", """
+                services:
+                  app: {build: ./shop}
+                  worker: {build: ./shop, command: php artisan horizon}
+                  db: {image: "mysql:9"}
+                  history: {image: "mongo:8"}
+                  cache: {image: "redis:8"}
+                  billing: {build: ./billing, environment: {SHOP: "http://app:80"}}
+                """,
+            "billing/pom.xml", pom("billing", "com.mysql:mysql-connector-j"),
+            "billing/src/main/java/shop/App.java", SPRING_APP));
+
+        Deployment deployment = deployment();
+
+        assertThat(deployment.containers()).extracting(Component::name).containsExactlyInAnyOrder("app", "worker", "db", "history",
+            "cache", "billing", "acme-pay.com", "Sentry");
+        assertThat(connections(deployment)).contains("billing CALLS app", "billing USES db", "app USES db", "app USES history",
+            "app USES cache", "worker USES db", "worker USES cache");
+    }
+
     @Test
     void build_withOnlyALibrary_returnsOneContainer() throws IOException {
         createFiles(Map.of("pom.xml", pom("library"), "src/main/java/shop/Util.java", "package shop; public class Util {}"));
