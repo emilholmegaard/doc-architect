@@ -661,4 +661,50 @@ public class Comment
         assertThat(result.relationships()).extracting(r -> r.sourceId() + " -> " + r.targetId())
             .containsExactlyInAnyOrder("Line -> Order", "Address -> Order");
     }
+
+    @Test
+    void scan_withRelationsInConfiguration_findsThemAndTheRightClass() throws IOException {
+        createFile("src/ClientApp/Models/Order.cs", "public class Order { public string Screen { get; set; } public string Color { get; set; } }");
+        createFile("src/Shop.Domain/Order.cs", """
+            public class Order { public int? PaymentId { get; private set; } public Buyer Buyer { get; } }
+            """);
+        createFile("src/Shop.Domain/Payment.cs", "public class Payment { public int Id { get; set; } }");
+        createFile("src/Shop.Domain/Buyer.cs", "public class Buyer { public int Id { get; set; } public List<Payment> Payments { get; } public List<Tag> Tags { get; } }");
+        createFile("src/Shop.Domain/Tag.cs", "public class Tag { public int Id { get; set; } public List<Buyer> Buyers { get; } }");
+        createFile("src/Shop.Data/ShopContext.cs", """
+            public class ShopContext : DbContext
+            {
+                public DbSet<Order> Orders { get; set; }
+                public DbSet<Payment> Payments { get; set; }
+                public DbSet<Buyer> Buyers { get; set; }
+            }
+            """);
+        createFile("src/Shop.Data/Configurations.cs", """
+            class OrderConfiguration : IEntityTypeConfiguration<Order>
+            {
+                public void Configure(EntityTypeBuilder<Order> builder)
+                {
+                    builder.HasOne<Payment>()
+                        .WithMany()
+                        .HasForeignKey(o => o.PaymentId);
+                    builder.HasOne(o => o.Buyer).WithMany();
+                    // builder.HasOne<Tag>().WithMany();
+                }
+            }
+            class BuyerConfiguration : IEntityTypeConfiguration<Buyer>
+            {
+                public void Configure(EntityTypeBuilder<Buyer> builder)
+                {
+                    builder.HasMany(b => b.Payments).WithOne();
+                }
+            }
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).filteredOn(e -> e.componentId().equals("Order")).singleElement()
+            .satisfies(order -> assertThat(order.fields()).extracting(DataEntity.Field::name).contains("PaymentId").doesNotContain("Screen"));
+        assertThat(result.relationships()).extracting(rel -> rel.sourceId() + " -> " + rel.targetId())
+            .contains("Order -> Payment", "Order -> Buyer", "Payment -> Buyer").doesNotContain("Order -> Tag", "Buyer -> Payment").doesNotHaveDuplicates();
+    }
 }
