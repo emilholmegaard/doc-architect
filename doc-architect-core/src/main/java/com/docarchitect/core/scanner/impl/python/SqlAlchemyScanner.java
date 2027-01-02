@@ -240,7 +240,9 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
         Map<String, ModelClass> classesByName = readModelClasses(modelFiles, bases);
         Set<String> associations = new HashSet<>();
         for (Path file : modelFiles) {
+            int before = dataEntities.size();
             readTables(file, associations, dataEntities, relationships);
+            addSource(context, file, dataEntities, before);
         }
         for (Path pythonFile : pythonFiles) {
             if (!shouldScanFile(pythonFile)) {
@@ -259,10 +261,12 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
             );
 
             if (result.isSuccess()) {
+                int before = dataEntities.size();
                 for (EntityResult entityResult : result.getData()) {
                     dataEntities.add(entityResult.entity());
                     relationships.addAll(entityResult.relationships());
                 }
+                addSource(context, pythonFile, dataEntities, before);
             }
         }
 

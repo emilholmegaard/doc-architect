@@ -6,6 +6,7 @@ import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.base.AbstractScanner;
 import com.docarchitect.core.scanner.base.SourceText;
 import com.docarchitect.core.scanner.impl.python.PythonClasses.Assignment;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -115,6 +117,7 @@ public class DjangoOrmScanner extends AbstractScanner {
     @Override
     public ScanResult scan(ScanContext context) {
         List<PythonClass> classes = new ArrayList<>();
+        Map<PythonClass, String> sources = new IdentityHashMap<>();
         Set<String> read = new HashSet<>();
         List<Path> files = Stream.of(PATTERN_MODELS_PY, PATTERN_MODELS_SUFFIX, PATTERN_MODELS_PACKAGE)
             .flatMap(context::findFiles).distinct().sorted().toList();
@@ -124,7 +127,10 @@ public class DjangoOrmScanner extends AbstractScanner {
                 String content = readFileContent(file);
                 if (!NOT_DJANGO.matcher(content).find()) {
                     usesDjango |= content.contains("django.db") || content.contains("models.Model");
-                    classes.addAll(PythonClasses.read(content));
+                    for (PythonClass type : PythonClasses.read(content)) {
+                        classes.add(type);
+                        sources.put(type, AbstractPackageDependencyScanner.relativePath(context, file));
+                    }
                     read.add(PythonModules.moduleName(context.rootPath(), file));
                 }
             } catch (IOException e) {
@@ -135,7 +141,7 @@ public class DjangoOrmScanner extends AbstractScanner {
             return emptyResult();
         }
         addBaseClasses(classes, read, PythonModules.of(context.rootPath(), context.findFiles("**/*.py").toList()));
-        return new Models(classes).result();
+        return new Models(classes, sources).result();
     }
 
     /** Adds the base classes in other files than those with models, such as {@code mixins.py}. They can have fields too. */
@@ -159,12 +165,14 @@ public class DjangoOrmScanner extends AbstractScanner {
     private final class Models {
 
         private final List<PythonClass> classes;
+        private final Map<PythonClass, String> sources;
         private final Map<String, PythonClass> byName = new HashMap<>();
         private final List<DataEntity> entities = new ArrayList<>();
         private final List<Relationship> relationships = new ArrayList<>();
 
-        private Models(List<PythonClass> classes) {
+        private Models(List<PythonClass> classes, Map<PythonClass, String> sources) {
             this.classes = classes;
+            this.sources = sources;
             classes.forEach(type -> byName.putIfAbsent(type.name(), type));
         }
 
@@ -242,7 +250,7 @@ public class DjangoOrmScanner extends AbstractScanner {
             parent.ifPresent(p -> relationships.add(new Relationship(type.name(), p.name(), RelationshipType.DEPENDS_ON,
                 "Foreign key: " + type.name() + "." + key + " -> " + p.name(), "Django")));
             entities.add(new DataEntity(type.name(), tableName(type), "table", columns, primaryKey, "Django Model: " + type.name(),
-                List.copyOf(indexes), null));
+                List.copyOf(indexes), sources.get(type)));
         }
 
         /** Returns the model that a model extends, if that one has a table too. */

@@ -230,7 +230,9 @@ public class EloquentModelScanner extends AbstractRegexScanner {
 
         for (Path modelFile : modelFiles) {
             try {
+                int before = dataEntities.size();
                 parseModelFile(modelFile, dataEntities, relationships);
+                addSource(context, modelFile, dataEntities, before);
             } catch (Exception e) {
                 log.warn("Failed to parse Eloquent model: {} - {}", modelFile, e.getMessage());
             }
@@ -239,7 +241,9 @@ public class EloquentModelScanner extends AbstractRegexScanner {
         for (Path phpFile : otherPhpFiles) {
             try {
                 if (shouldScanFile(phpFile)) {
+                    int before = dataEntities.size();
                     parseModelFile(phpFile, dataEntities, relationships);
+                    addSource(context, phpFile, dataEntities, before);
                 }
             } catch (Exception e) {
                 log.debug("Failed to parse PHP file for Eloquent models: {} - {}", phpFile, e.getMessage());
