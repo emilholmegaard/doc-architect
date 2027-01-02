@@ -1,4 +1,4 @@
-"""Compares the names in doc-architect's models with the known answers: score.py <directory with <system>/model.json> [-v]"""
+"""Compares the names in doc-architect's models with the known answers: score.py <directory with <system>/model.json> [-v] [<known.json>]"""
 import json, pathlib, re, sys
 
 KNOWN = pathlib.Path(__file__).parent / "known.json"
@@ -33,9 +33,9 @@ def expected(known):
     return {k: {change[k](t) for t in v} for k, v in known.items() if v}
 
 
-def main(out, verbose):
+def main(out, verbose, answers=KNOWN):
     shares, right = [], []
-    for system, answer in json.loads(KNOWN.read_text()).items():
+    for system, answer in json.loads(answers.read_text()).items():
         got = found(json.loads((out / system / "model.json").read_text()))
         for kind, want in expected(answer).items():
             hit, extra = want & got[kind], got[kind] - want
@@ -50,4 +50,5 @@ def main(out, verbose):
 
 
 if __name__ == "__main__":
-    main(pathlib.Path(sys.argv[1]), "-v" in sys.argv)
+    others = [pathlib.Path(a) for a in sys.argv[2:] if a != "-v"]
+    main(pathlib.Path(sys.argv[1]), "-v" in sys.argv, *others)
