@@ -79,3 +79,39 @@ Two things in the measurement changed at the same time:
   Of what was reported in the first result, 67% is right when counted this way.
 
 Once a scanner is improved with a system, it is no longer unseen. Add a new one then.
+
+### Second set
+
+`unseen/second/` has six other systems with frameworks that the first set doesn't cover. The answers were committed before the first scan, which ran on
+2 January 2027 with commit 99dc954:
+
+```bash
+python3 benchmark/unseen/score.py results -v benchmark/unseen/second/known.json
+```
+
+**53% of what is known was found**, and 81% of what was reported is right (averages over the measurements). In total that is 1,402 of 3,302 facts.
+
+| System | Endpoints | Tables | Relations | Connections |
+|---|---|---|---|---|
+| Robot Shop (Node.js, Java, Python, PHP, Go) | 30 of 32 | 3 of 6 | | 9 of 20 |
+| Ghostfolio (NestJS, Prisma) | 4 of 156 | 20 of 20 | 19 of 19 | |
+| Plane (Django) | 0 of 681 | 95 of 96 | 270 of 318 | |
+| Maybe (Rails) | 179 of 280 | 59 of 59 | 49 of 49 | |
+| Tolgee (Kotlin, Spring) | 655 of 834 | 0 of 115 | 0 of 176 | |
+| Kimai (Symfony, Doctrine) | 0 of 367 | 10 of 33 | 0 of 41 | |
+
+Why facts are missed:
+
+- **Plane**: the routes in `urls.py` aren't read. The missing relations are mostly to the user who made a row, from a base class that all tables share.
+- **Kimai**: only `#[Route('/path')]` is read and not `#[Route(path: '/path')]`, and only `#[ORM\Entity]` without arguments.
+- **Ghostfolio**: the paths miss the API version (`/api/access` for `/api/v1/access`), so they count as wrong.
+- **Tolgee**: tables in Kotlin aren't read, and neither is its Liquibase schema. 161 of the missing endpoints are for end-to-end test data, and come from a
+  shared base class or an annotation of its own.
+- **Maybe**: `only`, `except` and nesting are ignored, so 313 endpoints are reported that don't exist.
+- **Robot Shop**: addresses are in `ENV` lines of a Dockerfile or are defaults in the code. MongoDB collections aren't read.
+
+The report warns about the largest gaps: the endpoints of Plane and Kimai, and the tables of Tolgee. It says nothing about the wrong paths in Ghostfolio
+and Maybe, which are harder to notice.
+
+After the scan, two mistakes in the answers were corrected from the source: a table in Ghostfolio that has another name in the database, and six paths in Tolgee
+that are constants. Before that, the result was 52%.
