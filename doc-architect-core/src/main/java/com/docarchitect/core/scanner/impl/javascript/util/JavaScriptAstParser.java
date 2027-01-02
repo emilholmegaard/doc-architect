@@ -47,7 +47,7 @@ public class JavaScriptAstParser {
     private static final String JAVASCRIPT_PARSER_CLASS = "com.docarchitect.parser.JavaScriptParser";
     private static final String PARSER_PROGRAM_METHOD = "program";
     private static final String ROUTE_REGEX =
-        "(app|router)\\.(get|post|put|delete|patch)\\s*\\(\\s*['\"`]([^'\"`]+)['\"`]";
+        "(app|router)\\.(get|post|put|delete|patch)\\s*\\(\\s*['\"`]([^'\"`]+)['\"`](?!\\s*\\))";
     private static final int ROUTER_NAME_GROUP = 1;
     private static final int HTTP_METHOD_GROUP = 2;
     private static final int PATH_GROUP = 3;

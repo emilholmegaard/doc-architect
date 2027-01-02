@@ -4,9 +4,10 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import com.docarchitect.core.model.ApiEndpoint;
 import com.docarchitect.core.model.ApiType;
@@ -14,7 +15,10 @@ import com.docarchitect.core.scanner.ApplicabilityStrategies;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
-import com.docarchitect.core.scanner.base.AbstractRegexScanner;
+import com.docarchitect.core.scanner.base.AbstractScanner;
+import com.docarchitect.core.scanner.impl.php.PhpClasses.Annotation;
+import com.docarchitect.core.scanner.impl.php.PhpClasses.Member;
+import com.docarchitect.core.scanner.impl.php.PhpClasses.PhpClass;
 import com.docarchitect.core.util.Technologies;
 
 /**
@@ -42,114 +46,29 @@ import com.docarchitect.core.util.Technologies;
  *   <li>Parameters with requirements: {@code {id<\d+>}}</li>
  * </ul>
  *
- * <p><b>Controller Detection</b></p>
- * <p>Extracts controller class name and method name for endpoint description.</p>
+ * <p><b>Prefixes</b></p>
+ * <p>The route of the class comes before the routes of its methods. {@code config/routes.yaml} can put a path before all routes
+ * of a directory, and can have routes itself.</p>
  *
  * @see ApiEndpoint
  * @since 1.0.0
- */
-public class SymfonyApiScanner extends AbstractRegexScanner {
+ */public class SymfonyApiScanner extends AbstractScanner {
 
-    private static final String SCANNER_ID = "symfony-api";
-    private static final String SCANNER_DISPLAY_NAME = "Symfony API Scanner";
-    private static final String PATTERN_PHP_FILES = "**/*.php";
-    private static final String PATTERN_CONTROLLER_FILES = "**/*Controller.php";
-
-    private static final int SCANNER_PRIORITY = 50;
-
-    /**
-     * Regex to match PHP 8 Route attribute.
-     * Matches: #[Route('/path', methods: ['GET'])] or #[Route('/path')]
-     * Captures: (1) path, (2) rest of attribute content (optional)
-     *
-     * Note: Uses .*? with DOTALL to match attribute content including nested brackets.
-     */
-    private static final Pattern PHP8_ROUTE_ATTRIBUTE = Pattern.compile(
-        "#\\[Route\\s*\\(\\s*['\"]([^'\"]+)['\"]\\s*(?:,\\s*(.*?))?\\)\\s*\\]",
-        Pattern.DOTALL
-    );
-
-    /**
-     * Regex to match Doctrine Route annotation.
-     * Matches: @Route("/path", methods={"GET"})
-     * Captures: (1) path, (2) rest of annotation content
-     */
-    private static final Pattern DOCTRINE_ROUTE_ANNOTATION = Pattern.compile(
-        "@Route\\s*\\(\\s*['\"]([^'\"]+)['\"]([^)]*?)\\)",
-        Pattern.DOTALL
-    );
-
-    /**
-     * Regex to extract methods from PHP 8 attribute.
-     * Matches: methods: ['GET', 'POST'] or methods: ["GET"]
-     * Captures: (1) method list content
-     */
-    private static final Pattern PHP8_METHODS_PATTERN = Pattern.compile(
-        "methods\\s*:\\s*\\[([^\\]]+)\\]"
-    );
-
-    /**
-     * Regex to extract methods from Doctrine annotation.
-     * Matches: methods={"GET", "POST"} or methods={"GET"}
-     * Captures: (1) method list content
-     */
-    private static final Pattern DOCTRINE_METHODS_PATTERN = Pattern.compile(
-        "methods\\s*=\\s*\\{([^}]+)\\}"
-    );
-
-    /**
-     * Regex to extract route name from attribute/annotation.
-     * Matches: name: 'route_name' or name="route_name"
-     * Captures: (1) route name
-     */
-    private static final Pattern NAME_PATTERN = Pattern.compile(
-        "name\\s*[=:]\\s*['\"]([^'\"]+)['\"]"
-    );
-
-    /**
-     * Regex to extract path parameters from Symfony routes.
-     * Matches: {id}, {slug}, {id<\d+>}
-     * Captures: (1) parameter name (without requirements)
-     */
-    private static final Pattern PATH_PARAM_PATTERN = Pattern.compile(
-        "\\{([a-zA-Z_][a-zA-Z0-9_]*)(?:<[^>]+>)?\\}"
-    );
-
-    /**
-     * Regex to match PHP class definition.
-     * Captures: (1) class name
-     */
-    private static final Pattern CLASS_PATTERN = Pattern.compile(
-        "class\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+"
-    );
-
-    /**
-     * Regex to match PHP function definition.
-     * Captures: (1) function name
-     */
-    private static final Pattern FUNCTION_PATTERN = Pattern.compile(
-        "(?:public|protected|private)?\\s*function\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\("
-    );
-
-    /**
-     * Regex to extract individual HTTP methods from method list.
-     */
-    private static final Pattern METHOD_EXTRACTOR = Pattern.compile(
-        "['\"]([A-Z]+)['\"]"
-    );
-
-    private static final String PHP_FILE_EXTENSION = "\\.php$";
-    private static final String SCHEMA_PATH_PREFIX = "Path: ";
+    private static final String PHP_FILES = "**/*.php";
+    private static final List<String> ROUTE_FILES = List.of("config/routes/*.yaml", "**/config/routes/*.yaml",
+        "config/routes.yaml", "**/config/routes.yaml", "config/routes.yml", "**/config/routes.yml");
+    private static final String ROUTE = "Route";
     private static final String DEFAULT_METHOD = "GET";
+    private static final Pattern PARAMETER = Pattern.compile("\\{!?([a-zA-Z_]\\w*)[^}]*\\}");
 
     @Override
     public String getId() {
-        return SCANNER_ID;
+        return "symfony-api";
     }
 
     @Override
     public String getDisplayName() {
-        return SCANNER_DISPLAY_NAME;
+        return "Symfony API Scanner";
     }
 
     @Override
@@ -159,17 +78,17 @@ public class SymfonyApiScanner extends AbstractRegexScanner {
 
     @Override
     public Set<String> getSupportedFilePatterns() {
-        return Set.of(PATTERN_PHP_FILES, PATTERN_CONTROLLER_FILES);
+        return Set.of(PHP_FILES);
     }
 
     @Override
     public int getPriority() {
-        return SCANNER_PRIORITY;
+        return 50;
     }
 
     @Override
     public ScannerApplicabilityStrategy getApplicabilityStrategy() {
-        return ApplicabilityStrategies.hasFiles("**/*.php")
+        return ApplicabilityStrategies.hasFiles(PHP_FILES)
             .and(ApplicabilityStrategies.hasDependency("symfony")
                 .or(ApplicabilityStrategies.hasFileContaining(
                     "use Symfony\\Component\\Routing\\Annotation\\Route",
@@ -181,380 +100,68 @@ public class SymfonyApiScanner extends AbstractRegexScanner {
 
     @Override
     public ScanResult scan(ScanContext context) {
-        log.info("Scanning Symfony API endpoints in: {}", context.rootPath());
-
-        List<ApiEndpoint> apiEndpoints = new ArrayList<>();
-
-        // Scan controller files first (most likely to have routes)
-        List<Path> controllerFiles = context.findFiles(PATTERN_CONTROLLER_FILES).toList();
-        for (Path controllerFile : controllerFiles) {
+        List<ApiEndpoint> endpoints = new ArrayList<>();
+        SymfonyImports imports = new SymfonyImports(ROUTE_FILES.stream().flatMap(pattern -> context.findFiles(pattern).sorted()).distinct().toList());
+        for (Path file : context.findFiles(PHP_FILES).sorted().toList()) {
             try {
-                parseControllerFile(controllerFile, apiEndpoints);
-            } catch (Exception e) {
-                log.warn("Failed to parse Symfony controller: {} - {}", controllerFile, e.getMessage());
-            }
-        }
-
-        // Also scan other PHP files for routes
-        List<Path> otherPhpFiles = context.findFiles(PATTERN_PHP_FILES)
-            .filter(f -> !f.toString().endsWith("Controller.php"))
-            .toList();
-
-        for (Path phpFile : otherPhpFiles) {
-            try {
-                if (shouldScanFile(phpFile)) {
-                    parseControllerFile(phpFile, apiEndpoints);
+                String content = readFileContent(file);
+                if (content.contains("#[" + ROUTE) || content.contains("@" + ROUTE) || content.contains("Routing\\")) {
+                    PhpClasses.read(content).forEach(type -> imports.prefixes(file).forEach(prefix -> read(type, prefix, endpoints)));
                 }
-            } catch (Exception e) {
-                log.debug("Failed to parse PHP file for Symfony routes: {} - {}", phpFile, e.getMessage());
+            } catch (IOException | RuntimeException e) {
+                log.warn("Failed to read Symfony routes: {} - {}", file, e.toString());
             }
         }
-
-        log.info("Found {} Symfony API endpoints", apiEndpoints.size());
-
-        return buildSuccessResult(
-            List.of(),           // No components
-            List.of(),           // No dependencies
-            apiEndpoints,        // API endpoints
-            List.of(),           // No message flows
-            List.of(),           // No data entities
-            List.of(),           // No relationships
-            List.of()            // No warnings
-        );
+        imports.routes().forEach(route ->
+            add("routes", join("", route.path()), route.methods().isEmpty() ? List.of(DEFAULT_METHOD) : route.methods(), route.name(), endpoints));
+        log.info("Found {} Symfony API endpoints", endpoints.size());
+        return buildSuccessResult(List.of(), List.of(), endpoints.stream().distinct().toList(), List.of(), List.of(), List.of(), List.of());
     }
 
-    /**
-     * Pre-filters files to only scan those likely to contain route definitions.
-     */
-    private boolean shouldScanFile(Path file) throws IOException {
-        String content = readFileContent(file);
-        return content.contains("#[Route") || content.contains("@Route");
-    }
-
-    /**
-     * Parses a PHP controller file for Symfony route definitions.
-     */
-    private void parseControllerFile(Path file, List<ApiEndpoint> apiEndpoints) throws IOException {
-        String content = readFileContent(file);
-        List<String> lines = readFileLines(file);
-
-        // Extract class name for component ID
-        String className = extractClassName(content);
-        String componentId = className != null ? className : extractComponentId(file);
-
-        // Extract class-level route prefix (if any)
-        String classPrefix = extractClassLevelPrefix(content);
-
-        // Parse PHP 8 attributes
-        parsePhp8Attributes(content, lines, componentId, classPrefix, apiEndpoints);
-
-        // Parse Doctrine annotations
-        parseDoctrineAnnotations(content, lines, componentId, classPrefix, apiEndpoints);
-    }
-
-    /**
-     * Parses PHP 8 Route attributes.
-     */
-    private void parsePhp8Attributes(String content, List<String> lines, String componentId,
-                                     String classPrefix, List<ApiEndpoint> apiEndpoints) {
-        Matcher matcher = PHP8_ROUTE_ATTRIBUTE.matcher(content);
-
-        while (matcher.find()) {
-            String path = matcher.group(1);
-            String attributeContent = matcher.group(2);
-
-            // Skip class-level routes (detected separately)
-            if (isClassLevelRoute(content, matcher.start())) {
-                continue;
-            }
-
-            String fullPath = applyPrefix(classPrefix, path);
-            List<String> methods = extractMethodsFromPhp8(attributeContent);
-            String routeName = extractRouteName(attributeContent);
-            String methodName = findNextFunctionName(content, matcher.end());
-
-            String description = buildDescription(componentId, methodName, routeName);
-            List<String> pathParams = extractPathParameters(path);
-            String requestSchema = pathParams.isEmpty() ? null : SCHEMA_PATH_PREFIX + String.join(", ", pathParams);
-
-            // Create endpoint for each HTTP method
-            for (String method : methods) {
-                ApiEndpoint endpoint = new ApiEndpoint(
-                    componentId,
-                    ApiType.REST,
-                    fullPath,
-                    method,
-                    description,
-                    requestSchema,
-                    null,
-                    null
-                );
-                apiEndpoints.add(endpoint);
-                log.debug("Found Symfony route (PHP 8): {} {}", method, fullPath);
+    private static void read(PhpClass type, String prefix, List<ApiEndpoint> endpoints) {
+        List<Annotation> above = routes(type.annotations());
+        Optional<Annotation> shared = above.stream().findFirst();
+        List<String> bases = shared.map(SymfonyApiScanner::paths).orElse(List.of(""));
+        List<Member> methods = type.members().stream().filter(Member::isMethod).toList();
+        for (Member method : methods) {
+            for (Annotation route : routes(method.annotations())) {
+                List<String> allowed = methods(route).or(() -> shared.flatMap(SymfonyApiScanner::methods)).orElse(List.of(DEFAULT_METHOD));
+                String description = route.text("name").orElse(type.name() + "::" + method.name());
+                bases.forEach(base -> paths(route).forEach(path ->
+                    add(type.name(), join(join(prefix, base), path), allowed, description, endpoints)));
             }
         }
-    }
-
-    /**
-     * Parses Doctrine Route annotations.
-     */
-    private void parseDoctrineAnnotations(String content, List<String> lines, String componentId,
-                                          String classPrefix, List<ApiEndpoint> apiEndpoints) {
-        Matcher matcher = DOCTRINE_ROUTE_ANNOTATION.matcher(content);
-
-        while (matcher.find()) {
-            String path = matcher.group(1);
-            String annotationContent = matcher.group(2);
-
-            // Skip class-level routes
-            if (isClassLevelRoute(content, matcher.start())) {
-                continue;
-            }
-
-            String fullPath = applyPrefix(classPrefix, path);
-            List<String> methods = extractMethodsFromDoctrine(annotationContent);
-            String routeName = extractRouteName(annotationContent);
-            String methodName = findNextFunctionName(content, matcher.end());
-
-            String description = buildDescription(componentId, methodName, routeName);
-            List<String> pathParams = extractPathParameters(path);
-            String requestSchema = pathParams.isEmpty() ? null : SCHEMA_PATH_PREFIX + String.join(", ", pathParams);
-
-            // Create endpoint for each HTTP method
-            for (String method : methods) {
-                ApiEndpoint endpoint = new ApiEndpoint(
-                    componentId,
-                    ApiType.REST,
-                    fullPath,
-                    method,
-                    description,
-                    requestSchema,
-                    null,
-                    null
-                );
-                apiEndpoints.add(endpoint);
-                log.debug("Found Symfony route (Doctrine): {} {}", method, fullPath);
-            }
+        // The route of a class with one action stands above the class
+        if (methods.stream().anyMatch(method -> method.name().equals("__invoke") && routes(method.annotations()).isEmpty())) {
+            above.forEach(route -> paths(route).forEach(path -> add(type.name(), join(prefix, path),
+                methods(route).orElse(List.of(DEFAULT_METHOD)), route.text("name").orElse(type.name()), endpoints)));
         }
     }
 
-    /**
-     * Checks if a route is at class level (before the class body, not a method annotation).
-     *
-     * <p>A class-level route in Symfony is an attribute placed directly above the class definition,
-     * not inside the class body. Method-level routes are inside the class body, typically
-     * right before a function definition.</p>
-     */
-    private boolean isClassLevelRoute(String content, int routePosition) {
-        // Find the class definition
-        Matcher classMatcher = CLASS_PATTERN.matcher(content);
-        if (!classMatcher.find()) {
-            return false;
-        }
-
-        int classStart = classMatcher.start();
-
-        // Route is class-level if it appears before the class keyword
-        if (routePosition < classStart) {
-            // Verify it's not too far before (e.g., in a comment or another class)
-            // It should be within ~200 chars before class definition
-            String betweenRouteAndClass = content.substring(routePosition, classStart);
-            // If there's another class definition between route and this class, it's not for this class
-            if (betweenRouteAndClass.contains("class ")) {
-                return false;
-            }
-            return true;
-        }
-
-        // Route is inside class body - it's a method-level route
-        return false;
+    private static List<Annotation> routes(List<Annotation> annotations) {
+        return annotations.stream().filter(annotation -> annotation.name().equals(ROUTE)).toList();
     }
 
-    /**
-     * Extracts class-level route prefix.
-     */
-    private String extractClassLevelPrefix(String content) {
-        // Find class definition
-        Matcher classMatcher = CLASS_PATTERN.matcher(content);
-        if (!classMatcher.find()) {
-            return "";
-        }
-
-        int classStart = classMatcher.start();
-
-        // Look for route attribute/annotation before the class
-        String beforeClass = content.substring(0, classStart);
-
-        // Check for PHP 8 attribute
-        Matcher php8Matcher = PHP8_ROUTE_ATTRIBUTE.matcher(beforeClass);
-        int lastRouteEnd = -1;
-        String lastPath = "";
-
-        while (php8Matcher.find()) {
-            lastRouteEnd = php8Matcher.end();
-            lastPath = php8Matcher.group(1);
-        }
-
-        // Check for Doctrine annotation
-        Matcher doctrineMatcher = DOCTRINE_ROUTE_ANNOTATION.matcher(beforeClass);
-        while (doctrineMatcher.find()) {
-            if (doctrineMatcher.end() > lastRouteEnd) {
-                lastRouteEnd = doctrineMatcher.end();
-                lastPath = doctrineMatcher.group(1);
-            }
-        }
-
-        return lastPath;
+    /** Returns the path of a route, or one for each language. */
+    private static List<String> paths(Annotation route) {
+        List<String> paths = route.first("path").map(PhpClasses::texts).orElse(List.of());
+        return paths.isEmpty() ? List.of("") : paths;
     }
 
-    /**
-     * Extracts methods from PHP 8 attribute content.
-     *
-     * @param attributeContent the content after the path in the Route attribute (may be null)
-     * @return list of HTTP methods, defaults to GET if none specified
-     */
-    private List<String> extractMethodsFromPhp8(String attributeContent) {
-        if (attributeContent == null || attributeContent.isEmpty()) {
-            return List.of(DEFAULT_METHOD);
-        }
-
-        List<String> methods = new ArrayList<>();
-        Matcher matcher = PHP8_METHODS_PATTERN.matcher(attributeContent);
-
-        if (matcher.find()) {
-            String methodList = matcher.group(1);
-            Matcher methodMatcher = METHOD_EXTRACTOR.matcher(methodList);
-            while (methodMatcher.find()) {
-                methods.add(methodMatcher.group(1));
-            }
-        }
-
-        return methods.isEmpty() ? List.of(DEFAULT_METHOD) : methods;
+    private static Optional<List<String>> methods(Annotation route) {
+        return route.named("methods").map(PhpClasses::texts).filter(methods -> !methods.isEmpty())
+            .map(methods -> methods.stream().flatMap(method -> Stream.of(method.split("\\|"))).map(String::toUpperCase).toList());
     }
 
-    /**
-     * Extracts methods from Doctrine annotation content.
-     */
-    private List<String> extractMethodsFromDoctrine(String annotationContent) {
-        List<String> methods = new ArrayList<>();
-        Matcher matcher = DOCTRINE_METHODS_PATTERN.matcher(annotationContent);
-
-        if (matcher.find()) {
-            String methodList = matcher.group(1);
-            Matcher methodMatcher = METHOD_EXTRACTOR.matcher(methodList);
-            while (methodMatcher.find()) {
-                methods.add(methodMatcher.group(1));
-            }
-        }
-
-        return methods.isEmpty() ? List.of(DEFAULT_METHOD) : methods;
+    private static void add(String component, String path, List<String> methods, String description, List<ApiEndpoint> endpoints) {
+        List<String> parameters = PARAMETER.matcher(path).results().map(match -> match.group(1)).toList();
+        String schema = parameters.isEmpty() ? null : "Path: " + String.join(", ", parameters);
+        methods.forEach(method -> endpoints.add(new ApiEndpoint(component, ApiType.REST, path, method, description, schema, null, null)));
     }
 
-    /**
-     * Extracts route name from attribute/annotation content.
-     *
-     * @param content the attribute/annotation content (may be null)
-     * @return the route name if found, null otherwise
-     */
-    private String extractRouteName(String content) {
-        if (content == null || content.isEmpty()) {
-            return null;
-        }
-        Matcher matcher = NAME_PATTERN.matcher(content);
-        return matcher.find() ? matcher.group(1) : null;
-    }
-
-    /**
-     * Finds the next function name after a given position.
-     */
-    private String findNextFunctionName(String content, int startPos) {
-        String remaining = content.substring(Math.min(startPos, content.length()));
-        Matcher matcher = FUNCTION_PATTERN.matcher(remaining);
-
-        if (matcher.find()) {
-            return matcher.group(1);
-        }
-        return null;
-    }
-
-    /**
-     * Builds endpoint description from controller, method, and route name.
-     */
-    private String buildDescription(String controller, String method, String routeName) {
-        if (routeName != null) {
-            return routeName;
-        }
-        if (method != null) {
-            return controller + "::" + method;
-        }
-        return controller;
-    }
-
-    /**
-     * Applies a prefix to a path, normalizing slashes.
-     */
-    private String applyPrefix(String prefix, String path) {
-        if (prefix == null || prefix.isEmpty()) {
-            return normalizePath(path);
-        }
-
-        String normalizedPrefix = prefix.startsWith("/") ? prefix : "/" + prefix;
-        String normalizedPath = path.startsWith("/") ? path : "/" + path;
-
-        // Avoid double slashes
-        if (normalizedPrefix.endsWith("/") && normalizedPath.startsWith("/")) {
-            normalizedPath = normalizedPath.substring(1);
-        }
-
-        return normalizePath(normalizedPrefix + normalizedPath);
-    }
-
-    /**
-     * Normalizes a path to ensure it starts with / and has no trailing slash.
-     */
-    private String normalizePath(String path) {
-        if (path == null || path.isEmpty()) {
-            return "/";
-        }
-
-        String normalized = path.startsWith("/") ? path : "/" + path;
-
-        // Remove trailing slash unless it's the root path
-        if (normalized.length() > 1 && normalized.endsWith("/")) {
-            normalized = normalized.substring(0, normalized.length() - 1);
-        }
-
-        // Replace multiple slashes with single slash
-        normalized = normalized.replaceAll("/+", "/");
-
-        return normalized;
-    }
-
-    /**
-     * Extracts path parameters from a route path.
-     */
-    private List<String> extractPathParameters(String path) {
-        List<String> params = new ArrayList<>();
-        Matcher matcher = PATH_PARAM_PATTERN.matcher(path);
-        while (matcher.find()) {
-            params.add(matcher.group(1));
-        }
-        return params;
-    }
-
-    /**
-     * Extracts the class name from file content.
-     */
-    private String extractClassName(String content) {
-        Matcher matcher = CLASS_PATTERN.matcher(content);
-        return matcher.find() ? matcher.group(1) : null;
-    }
-
-    /**
-     * Extracts a component ID from the file path.
-     */
-    private String extractComponentId(Path file) {
-        String fileName = file.getFileName().toString();
-        return fileName.replaceAll(PHP_FILE_EXTENSION, "");
+    /** Joins two parts of a path with one slash, and leaves out the slash at the end. */
+    private static String join(String start, String end) {
+        String path = ("/" + start + "/" + end).replaceAll("/{2,}", "/");
+        return path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
     }
 }

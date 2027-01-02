@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Reads the annotations of types and methods in Java and Kotlin source code.
@@ -17,14 +18,16 @@ public final class JvmAnnotations {
 
     private static final String MODIFIERS =
         "(?:(?:public|protected|private|internal|abstract|final|open|data|sealed|static|inner|override|suspend"
-            + "|default|synchronized|strictfp|inline|operator|@\\w+)\\s+)*";
+            + "|default|synchronized|strictfp|inline|operator|lateinit|const|vararg|@\\w+)\\s+)*";
     private static final Pattern PACKAGE = Pattern.compile("^\\s*package\\s+([\\w.]+)", Pattern.MULTILINE);
-    private static final Pattern TYPE = Pattern.compile("(?<![\\w.:@])(?:class|interface|object|record)\\s+(\\w+)");
+    private static final Pattern TYPE = Pattern.compile("(?<![\\w.:@])(?:class|@?interface|object|record)\\s+(\\w+)");
     private static final Pattern ANNOTATION = Pattern.compile("@(?:\\w+:)?([\\w.]+)");
     private static final Pattern ONLY_MODIFIERS = Pattern.compile("\\s*" + MODIFIERS + "(?:enum\\s+|annotation\\s+)?");
     private static final Pattern KOTLIN_METHOD =
         Pattern.compile("\\s*" + MODIFIERS + "fun\\s+(?:<[^(]*>\\s*)?(?:[\\w.]+\\.)?(\\w+)\\s*\\(");
     private static final Pattern JAVA_METHOD = Pattern.compile("\\s*" + MODIFIERS + "[\\w.<>\\[\\],?&\\s]*?[\\w>\\]]\\s+(\\w+)\\s*\\(");
+    private static final Pattern PROPERTY = Pattern.compile("(?<![\\w.])(?:val|var)\\s+(\\w++)[ \\t]*+(?::\\s*([\\w.]++(?:<[^=\\n{}()]*>)?+\\??+))?+(?!\\s*get\\s*\\()");
+    private static final Pattern BEFORE_CONSTRUCTOR = Pattern.compile("\\s*(?:<[^(]*>)?\\s*(?:(?:private|internal|protected|public|constructor|@\\w+)\\s*)*\\(");
     private static final Pattern NAMED_MEMBER = Pattern.compile("^(\\w+)\\s*=(?!=)\\s*");
     private static final Pattern TEXT = Pattern.compile("\"([^\"\\n]*)\"");
 
@@ -60,8 +63,14 @@ public final class JvmAnnotations {
             List<String> names = Arrays.asList(members);
             for (String argument : arguments) {
                 Matcher named = NAMED_MEMBER.matcher(argument);
-                if (named.find() ? names.contains(named.group(1)) : names.contains("value")) {
-                    return Optional.of(argument.substring(named.reset().find() ? named.end() : 0));
+                if (named.find()) {
+                    if (names.contains(named.group(1))) {
+                        return Optional.of(argument.substring(named.end()));
+                    }
+                } else if (names.contains("value")) {
+                    // Kotlin allows several values without a list around them
+                    return Optional.of(arguments.stream().filter(other -> !NAMED_MEMBER.matcher(other).find())
+                        .collect(Collectors.joining(", ")));
                 }
             }
             return Optional.empty();
@@ -78,6 +87,26 @@ public final class JvmAnnotations {
     }
 
     /**
+     * A property of a Kotlin class, in its body or in the constructor.
+     *
+     * @param name name
+     * @param type type as written, such as {@code List<Order>?}; null if the code doesn't say it
+     * @param annotations annotations in source order
+     */
+    public record Property(String name, String type, List<Annotation> annotations) {
+
+        /**
+         * Returns an annotation of the property.
+         *
+         * @param names simple names, in order of preference
+         * @return the first annotation that the property has
+         */
+        public Optional<Annotation> annotation(String... names) {
+            return find(annotations, names);
+        }
+    }
+
+    /**
      * A class or interface.
      *
      * @param name simple name
@@ -85,9 +114,11 @@ public final class JvmAnnotations {
      * @param supertypes simple names of the superclass and the interfaces
      * @param annotations annotations in source order
      * @param methods methods that have annotations
+     * @param properties properties of a Kotlin class
      */
     public record Type(
-        String name, String qualifiedName, List<String> supertypes, List<Annotation> annotations, List<Method> methods
+        String name, String qualifiedName, List<String> supertypes, List<Annotation> annotations, List<Method> methods,
+        List<Property> properties
     ) {
 
         /**
@@ -97,8 +128,7 @@ public final class JvmAnnotations {
          * @return the first annotation that the type has
          */
         public Optional<Annotation> annotation(String... names) {
-            return Arrays.stream(names)
-                .flatMap(name -> annotations.stream().filter(annotation -> annotation.name().equals(name))).findFirst();
+            return find(annotations, names);
         }
     }
 
@@ -106,7 +136,7 @@ public final class JvmAnnotations {
     private record Group(int start, int end, List<Annotation> annotations) {
     }
 
-    private record Declaration(String name, int start, int bodyStart, int bodyEnd, List<String> supertypes) {
+    private record Declaration(String name, int start, int nameEnd, int bodyStart, int bodyEnd, List<String> supertypes) {
     }
 
     private JvmAnnotations() {
@@ -137,8 +167,51 @@ public final class JvmAnnotations {
                 .flatMap(group -> methodName(text, group.end()).stream()
                     .map(name -> new Method(name, group.annotations())))
                 .toList();
-            return new Type(type.name(), prefix + type.name(), type.supertypes(), annotations, methods);
+            return new Type(type.name(), prefix + type.name(), type.supertypes(), annotations, methods, properties(text, type, groups));
         }).toList();
+    }
+
+    private static List<Property> properties(String text, Declaration type, List<Group> groups) {
+        List<Property> properties = new ArrayList<>();
+        Matcher constructor = BEFORE_CONSTRUCTOR.matcher(text).region(type.nameEnd(), text.length());
+        if (constructor.lookingAt()) {
+            properties.addAll(properties(text, constructor.end() - 1, SourceText.closing(text, constructor.end() - 1), groups));
+        }
+        if (type.bodyStart() >= 0) {
+            properties.addAll(properties(text, type.bodyStart(), type.bodyEnd(), groups));
+        }
+        return properties;
+    }
+
+    /** Returns the properties between two brackets, without those in the blocks and calls between them. */
+    private static List<Property> properties(String text, int open, int close, List<Group> groups) {
+        List<Property> properties = new ArrayList<>();
+        Matcher property = PROPERTY.matcher(text);
+        int position = open + 1;
+        while (position < close) {
+            char c = text.charAt(position);
+            if (c == '{' || c == '(' || c == '[') {
+                int end = SourceText.closing(text, position);
+                position = end < 0 ? close : end + 1;
+            } else if (c == '"') {
+                position = Math.max(position + 1, SourceText.textEnd(text, position));
+            } else if (c == 'v' && property.region(position, close).useTransparentBounds(true).lookingAt()) {
+                int start = position;
+                List<Annotation> annotations = groups.stream().filter(group -> group.end() <= start
+                    && ONLY_MODIFIERS.matcher(text).region(group.end(), start).matches())
+                    .flatMap(group -> group.annotations().stream()).toList();
+                properties.add(new Property(property.group(1), property.group(2), annotations));
+                position = property.end();
+            } else {
+                position++;
+            }
+        }
+        return properties;
+    }
+
+    private static Optional<Annotation> find(List<Annotation> annotations, String... names) {
+        return Arrays.stream(names)
+            .flatMap(name -> annotations.stream().filter(annotation -> annotation.name().equals(name))).findFirst();
     }
 
     private static List<Group> groups(String text) {
@@ -194,13 +267,13 @@ public final class JvmAnnotations {
             }
             // A Kotlin class doesn't need a body, so the next declaration can come first
             if (c == '@' || c == ';' || c == '}' || header.toString().endsWith("\n\n")) {
-                return new Declaration(name, start, -1, -1, supertypes(header.toString()));
+                return new Declaration(name, start, nameEnd, -1, -1, supertypes(header.toString()));
             }
             header.append(c);
             body++;
         }
         boolean hasBody = body < text.length() && !TYPE.matcher(header).find() && !header.toString().contains("fun ");
-        return new Declaration(name, start, hasBody ? body : -1,
+        return new Declaration(name, start, nameEnd, hasBody ? body : -1,
             hasBody ? SourceText.blockEnd(text, body + 1) : -1, supertypes(header.toString()));
     }
 

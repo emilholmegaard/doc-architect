@@ -44,13 +44,21 @@ public final class SqlTables {
     private static final Pattern ADD = Pattern.compile("^ADD\\s+(?:COLUMN\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?(.*)", FLAGS | Pattern.DOTALL);
     private static final Pattern DROP = Pattern.compile(
         "^DROP\\s+(?!CONSTRAINT|INDEX|PRIMARY|FOREIGN|KEY|CHECK)(?:COLUMN\\s+)?(?:IF\\s+EXISTS\\s+)?" + NAME, FLAGS);
+    private static final Pattern DROP_KEY = Pattern.compile(
+        "^DROP\\s+(?:CONSTRAINT|FOREIGN\\s+KEY)\\s+(?:IF\\s+EXISTS\\s+)?" + NAME, FLAGS);
+    private static final Pattern CONSTRAINT = Pattern.compile("\\bCONSTRAINT\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?" + NAME, FLAGS);
     private static final Pattern RENAME = Pattern.compile("^RENAME\\s+(?:COLUMN\\s+)?" + NAME + "\\s+TO\\s+" + NAME, FLAGS);
     private static final Pattern RENAME_TABLE = Pattern.compile("^RENAME\\s+TO\\s+" + NAME, FLAGS);
     /** Everything after this takes the migration back. */
     private static final Pattern UNDO = Pattern.compile("(?im)^\\s*--\\s*(?:\\+goose\\s+down|\\+migrate\\s+down|migrate:down|//@undo)\\b.*", Pattern.DOTALL);
     private static final Pattern COMMENT = Pattern.compile("--[^\\n]*|/\\*.*?\\*/", Pattern.DOTALL);
 
-    private record Key(String column, String target, String targetColumn) {
+    private record Key(String column, String target, String targetColumn, String constraint) {
+
+        private boolean hasName(String table, String name) {
+            // PostgreSQL gives this name to a key without one
+            return name.equalsIgnoreCase(constraint == null ? table + "_" + column.replace(", ", "_") + "_fkey" : constraint);
+        }
     }
 
     private static final class Table {
@@ -116,7 +124,7 @@ public final class SqlTables {
     private static void add(Table table, String part) {
         Matcher foreign = FOREIGN_KEY.matcher(part);
         if (foreign.find()) {
-            table.keys.add(new Key(names(foreign.group(1)), foreign.group(2), foreign.group(3) == null ? "id" : names(foreign.group(3))));
+            table.keys.add(new Key(names(foreign.group(1)), foreign.group(2), foreign.group(3) == null ? "id" : names(foreign.group(3)), constraint(part)));
             return;
         }
         Matcher primary = PRIMARY_KEY.matcher(part);
@@ -137,7 +145,7 @@ public final class SqlTables {
         }
         Matcher reference = REFERENCES.matcher(part);
         if (reference.find()) {
-            table.keys.add(new Key(name, reference.group(1), reference.group(2) == null ? "id" : names(reference.group(2))));
+            table.keys.add(new Key(name, reference.group(1), reference.group(2) == null ? "id" : names(reference.group(2)), constraint(part)));
         }
     }
 
@@ -145,6 +153,7 @@ public final class SqlTables {
         Matcher renamedTable = RENAME_TABLE.matcher(change);
         Matcher renamed = RENAME.matcher(change);
         Matcher dropped = DROP.matcher(change);
+        Matcher droppedKey = DROP_KEY.matcher(change);
         Matcher added = ADD.matcher(change);
         if (renamedTable.find()) {
             String old = key(table.name);
@@ -152,19 +161,21 @@ public final class SqlTables {
             table.name = renamedTable.group(1);
             tables.put(key(table.name), table);
             tables.values().forEach(other -> replaceKeys(other, k -> key(k.target()).equals(old)
-                ? new Key(k.column(), table.name, k.targetColumn()) : k));
+                ? new Key(k.column(), table.name, k.targetColumn(), k.constraint()) : k));
         } else if (renamed.find()) {
             DataEntity.Field field = table.fields.remove(key(renamed.group(1)));
             if (field != null) {
                 String name = renamed.group(2);
                 table.fields.put(key(name), new DataEntity.Field(name, field.dataType(), field.nullable(), field.description()));
                 table.primaryKey = field.name().equals(table.primaryKey) ? name : table.primaryKey;
-                replaceKeys(table, k -> k.column().equalsIgnoreCase(field.name()) ? new Key(name, k.target(), k.targetColumn()) : k);
+                replaceKeys(table, k -> k.column().equalsIgnoreCase(field.name()) ? new Key(name, k.target(), k.targetColumn(), k.constraint()) : k);
             }
         } else if (dropped.find()) {
             String name = dropped.group(1);
             table.fields.remove(key(name));
             table.keys.removeIf(k -> k.column().equalsIgnoreCase(name));
+        } else if (droppedKey.find()) {
+            table.keys.removeIf(k -> k.hasName(table.name, droppedKey.group(1)));
         } else if (added.find()) {
             String part = added.group(1).trim();
             if (part.startsWith("(") && part.endsWith(")")) {
@@ -207,7 +218,12 @@ public final class SqlTables {
                     "Foreign key: " + table.name + "." + key.column() + " -> " + target + "." + key.targetColumn(), technology));
             }
         }
-        return result;
+        return result.stream().distinct().toList();
+    }
+
+    private static String constraint(String part) {
+        Matcher name = CONSTRAINT.matcher(part);
+        return name.find() ? name.group(1) : null;
     }
 
     private static String names(String list) {

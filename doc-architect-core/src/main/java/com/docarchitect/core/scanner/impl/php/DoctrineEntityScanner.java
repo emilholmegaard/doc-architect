@@ -1,13 +1,5 @@
 package com.docarchitect.core.scanner.impl.php;
 
-import java.io.IOException;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
@@ -15,8 +7,26 @@ import com.docarchitect.core.scanner.ApplicabilityStrategies;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
-import com.docarchitect.core.scanner.base.AbstractRegexScanner;
+import com.docarchitect.core.scanner.base.AbstractScanner;
+import com.docarchitect.core.scanner.base.SourceText;
+import com.docarchitect.core.scanner.impl.php.PhpClasses.Annotation;
+import com.docarchitect.core.scanner.impl.php.PhpClasses.Member;
+import com.docarchitect.core.scanner.impl.php.PhpClasses.PhpClass;
 import com.docarchitect.core.util.Technologies;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Scanner for Doctrine ORM entity declarations in PHP source files.
@@ -50,153 +60,33 @@ import com.docarchitect.core.util.Technologies;
  *   <li>{@code @OneToMany(targetEntity="Post")} - Legacy annotation style</li>
  * </ul>
  *
+ * <p>Columns and keys can also be in traits and in mapped superclasses. Of a relationship with two sides, only the side with the
+ * key counts if the other entity is in the project. A many-to-many relationship becomes a table with two keys.</p>
+ *
  * @see DataEntity
  * @see Relationship
  * @since 1.0.0
  */
-public class DoctrineEntityScanner extends AbstractRegexScanner {
+public class DoctrineEntityScanner extends AbstractScanner {
 
-    private static final String SCANNER_ID = "doctrine-entities";
-    private static final String SCANNER_DISPLAY_NAME = "Doctrine Entity Scanner";
-    private static final String PATTERN_PHP_FILES = "**/*.php";
-    private static final String PATTERN_ENTITY_ROOT = "src/Entity/*.php";
-    private static final String PATTERN_ENTITY_NESTED = "**/Entity/*.php";
-    private static final String PATTERN_ENTITY_SUFFIX = "**/*Entity.php";
-
-    private static final int SCANNER_PRIORITY = 60;
-
-    /**
-     * Regex to match PHP 8 Entity attribute or Doctrine annotation.
-     * Matches: #[Entity] or @Entity or #[ORM\Entity]
-     */
-    private static final Pattern ENTITY_MARKER_PATTERN = Pattern.compile(
-        "#\\[(?:ORM\\\\)?Entity\\]|@(?:ORM\\\\)?Entity\\b"
-    );
-
-    /**
-     * Regex to match PHP class definition.
-     * Captures: (1) class name
-     */
-    private static final Pattern CLASS_PATTERN = Pattern.compile(
-        "class\\s+([A-Za-z_][A-Za-z0-9_]*)(?:\\s+extends|\\s+implements|\\s*\\{)"
-    );
-
-    /**
-     * Regex to extract PHP namespace.
-     * Captures: (1) namespace
-     */
-    private static final Pattern NAMESPACE_PATTERN = Pattern.compile(
-        "namespace\\s+([A-Za-z_][A-Za-z0-9_\\\\]*);",
-        Pattern.MULTILINE
-    );
-
-    /**
-     * Regex to extract table name from PHP 8 attribute.
-     * Matches: #[Table(name: 'users')] or #[ORM\Table(name: 'users')]
-     * Captures: (1) table name
-     */
-    private static final Pattern PHP8_TABLE_PATTERN = Pattern.compile(
-        "#\\[(?:ORM\\\\)?Table\\s*\\(\\s*name\\s*:\\s*['\"]([^'\"]+)['\"]"
-    );
-
-    /**
-     * Regex to extract table name from Doctrine annotation.
-     * Matches: @Table(name="users") or @ORM\Table(name="users")
-     * Captures: (1) table name
-     */
-    private static final Pattern ANNOTATION_TABLE_PATTERN = Pattern.compile(
-        "@(?:ORM\\\\)?Table\\s*\\(\\s*name\\s*=\\s*['\"]([^'\"]+)['\"]"
-    );
-
-    /**
-     * Regex to extract PHP 8 Column attributes.
-     * Matches: #[Column(type: 'string', length: 255)]
-     * Captures: (1) column parameters, (2) property type (including ?nullable and \namespace), (3) property name
-     */
-    private static final Pattern PHP8_COLUMN_PATTERN = Pattern.compile(
-        "#\\[(?:ORM\\\\)?Column\\s*\\(([^)]+)\\)\\s*\\]\\s*(?:private|protected|public)\\s+(\\??\\\\?[A-Za-z_][A-Za-z0-9_\\\\]*)\\s+\\$([A-Za-z_][A-Za-z0-9_]*)",
-        Pattern.DOTALL
-    );
-
-    /**
-     * Regex to extract Doctrine Column annotations.
-     * Matches: @Column(type="string") followed by property declaration
-     * Captures: (1) column parameters, (2) property type (including ?nullable and \namespace), (3) property name
-     */
-    private static final Pattern ANNOTATION_COLUMN_PATTERN = Pattern.compile(
-        "@(?:ORM\\\\)?Column\\s*\\(([^)]+)\\)[^$]*(?:private|protected|public)\\s+(\\??\\\\?[A-Za-z_][A-Za-z0-9_\\\\]*)\\s+\\$([A-Za-z_][A-Za-z0-9_]*)",
-        Pattern.DOTALL
-    );
-
-    /**
-     * Regex to extract Id attribute/annotation.
-     * Matches: #[Id] or @Id followed by property
-     */
-    private static final Pattern ID_PATTERN = Pattern.compile(
-        "(?:#\\[(?:ORM\\\\)?Id\\]|@(?:ORM\\\\)?Id)[^$]*(?:private|protected|public)\\s+(?:\\?)?[A-Za-z_][A-Za-z0-9_]*\\s+\\$([A-Za-z_][A-Za-z0-9_]*)",
-        Pattern.DOTALL
-    );
-
-    /**
-     * Regex to extract PHP 8 relationship attributes.
-     * Matches: #[OneToMany(targetEntity: Post::class, mappedBy: 'author')]
-     * Captures: (1) relationship type, (2) attribute content
-     */
-    private static final Pattern PHP8_RELATIONSHIP_PATTERN = Pattern.compile(
-        "#\\[(?:ORM\\\\)?(OneToMany|ManyToOne|OneToOne|ManyToMany)\\s*\\(([^)]+)\\)\\s*\\]",
-        Pattern.DOTALL
-    );
-
-    /**
-     * Regex to extract Doctrine relationship annotations.
-     * Matches: @OneToMany(targetEntity="Post", mappedBy="author")
-     * Captures: (1) relationship type, (2) annotation content
-     */
-    private static final Pattern ANNOTATION_RELATIONSHIP_PATTERN = Pattern.compile(
-        "@(?:ORM\\\\)?(OneToMany|ManyToOne|OneToOne|ManyToMany)\\s*\\(([^)]+)\\)",
-        Pattern.DOTALL
-    );
-
-    /**
-     * Regex to extract target entity from PHP 8 attribute.
-     * Matches: targetEntity: Post::class
-     * Captures: (1) target class name
-     */
-    private static final Pattern PHP8_TARGET_ENTITY_PATTERN = Pattern.compile(
-        "targetEntity\\s*:\\s*([A-Za-z_][A-Za-z0-9_\\\\]*)::class"
-    );
-
-    /**
-     * Regex to extract target entity from Doctrine annotation.
-     * Matches: targetEntity="Post" or targetEntity="App\Entity\Post"
-     * Captures: (1) target class name
-     */
-    private static final Pattern ANNOTATION_TARGET_ENTITY_PATTERN = Pattern.compile(
-        "targetEntity\\s*=\\s*['\"]([^'\"]+)['\"]"
-    );
-
-    /**
-     * Regex to extract column type from attribute/annotation content.
-     * Matches: type: 'string' or type="string"
-     * Captures: (1) type value
-     */
-    private static final Pattern COLUMN_TYPE_PATTERN = Pattern.compile(
-        "type\\s*[=:]\\s*['\"]([^'\"]+)['\"]"
-    );
-
-    private static final String DATA_ENTITY_TYPE = "table";
-    private static final String DESCRIPTION_PREFIX = "Doctrine Entity: ";
-    private static final String RELATIONSHIP_TECHNOLOGY = "Doctrine";
-    private static final String DEFAULT_PRIMARY_KEY = "id";
+    private static final String PHP_FILES = "**/*.php";
+    private static final Pattern MAPPING = Pattern.compile("#\\[(?:\\w+\\\\)?(?:Entity|Column|MappedSuperclass)\\b|@(?:\\w+\\\\)?(?:Entity|Column|MappedSuperclass)\\b"
+        + "|Doctrine\\\\ORM\\\\Mapping");
+    private static final Pattern QUOTE = Pattern.compile("['\"]");
+    private static final String TECHNOLOGY = "Doctrine";
+    private static final String TABLE = "table";
+    private static final String DEFAULT_KEY = "id";
+    private static final String DEFAULT_KEY_TYPE = "integer";
+    private static final String[] RELATIONS = {"ManyToOne", "OneToOne", "OneToMany", "ManyToMany"};
 
     @Override
     public String getId() {
-        return SCANNER_ID;
+        return "doctrine-entities";
     }
 
     @Override
     public String getDisplayName() {
-        return SCANNER_DISPLAY_NAME;
+        return "Doctrine Entity Scanner";
     }
 
     @Override
@@ -206,314 +96,178 @@ public class DoctrineEntityScanner extends AbstractRegexScanner {
 
     @Override
     public Set<String> getSupportedFilePatterns() {
-        return Set.of(PATTERN_PHP_FILES, PATTERN_ENTITY_ROOT, PATTERN_ENTITY_NESTED, PATTERN_ENTITY_SUFFIX);
+        return Set.of(PHP_FILES);
     }
 
     @Override
     public int getPriority() {
-        return SCANNER_PRIORITY;
+        return 60;
     }
 
     @Override
     public ScannerApplicabilityStrategy getApplicabilityStrategy() {
         return ApplicabilityStrategies.hasPhpFiles()
             .and(ApplicabilityStrategies.hasDoctrine()
-                .or(ApplicabilityStrategies.hasFileContaining(
-                    "#[Entity]",
-                    "@Entity",
-                    "Doctrine\\ORM\\Mapping",
-                    "ORM\\Entity"
-                )));
+                .or(ApplicabilityStrategies.hasFileContaining("#[Entity]", "@Entity", "Doctrine\\ORM\\Mapping", "ORM\\Entity")));
     }
 
     @Override
     public ScanResult scan(ScanContext context) {
-        log.info("Scanning Doctrine entities in: {}", context.rootPath());
-
-        List<DataEntity> dataEntities = new ArrayList<>();
-        List<Relationship> relationships = new ArrayList<>();
-
-        // Scan entity directories (both root and nested patterns), using Set to deduplicate
-        java.util.Set<Path> entityFiles = new java.util.LinkedHashSet<>();
-        context.findFiles(PATTERN_ENTITY_ROOT).forEach(entityFiles::add);
-        context.findFiles(PATTERN_ENTITY_NESTED).forEach(entityFiles::add);
-        context.findFiles(PATTERN_ENTITY_SUFFIX).forEach(entityFiles::add);
-
-        // Also scan all PHP files for entities outside standard locations
-        List<Path> otherPhpFiles = context.findFiles(PATTERN_PHP_FILES)
-            .filter(f -> !isEntityFile(f))
-            .toList();
-
-        for (Path entityFile : entityFiles) {
+        Map<String, PhpClass> classes = new LinkedHashMap<>();
+        for (Path file : context.findFiles(PHP_FILES).sorted().toList()) {
             try {
-                parseEntityFile(entityFile, dataEntities, relationships);
-            } catch (Exception e) {
-                log.warn("Failed to parse Doctrine entity: {} - {}", entityFile, e.getMessage());
-            }
-        }
-
-        for (Path phpFile : otherPhpFiles) {
-            try {
-                if (shouldScanFile(phpFile)) {
-                    parseEntityFile(phpFile, dataEntities, relationships);
+                String content = readFileContent(file);
+                if (MAPPING.matcher(content).find()) {
+                    PhpClasses.read(content).forEach(type -> classes.putIfAbsent(type.fullName(), type));
                 }
-            } catch (Exception e) {
-                log.debug("Failed to parse PHP file for Doctrine entities: {} - {}", phpFile, e.getMessage());
+            } catch (IOException | RuntimeException e) {
+                log.warn("Failed to read Doctrine entity: {} - {}", file, e.toString());
+            }
+        }
+        Mapping mapping = new Mapping(classes);
+        classes.values().stream().filter(Mapping::isEntity).forEach(mapping::read);
+        log.info("Found {} Doctrine entities and {} relationships", mapping.entities.size(), mapping.relationships.size());
+        return buildSuccessResult(List.of(), List.of(), List.of(), List.of(), List.copyOf(mapping.entities.values()), mapping.relationships, List.of());
+    }
+
+    /** All mapped classes of a project, to follow traits and base classes from file to file. */
+    private static final class Mapping {
+
+        private final Map<String, PhpClass> classes;
+        private final Map<String, DataEntity> entities = new LinkedHashMap<>();
+        private final List<Relationship> relationships = new ArrayList<>();
+
+        private Mapping(Map<String, PhpClass> classes) {
+            this.classes = classes;
+        }
+
+        private static boolean isEntity(PhpClass type) {
+            return type.annotation("Entity").isPresent();
+        }
+
+        private void read(PhpClass type) {
+            PhpClass owner = owner(type);
+            Map<String, DataEntity.Field> fields = new LinkedHashMap<>();
+            String key = null;
+            for (Member member : members(type, new HashSet<>())) {
+                Optional<Annotation> column = member.annotation("Column");
+                Optional<Annotation> relation = member.annotation(RELATIONS);
+                String name = null;
+                if (relation.isPresent()) {
+                    name = relation(owner, member, relation.get(), fields);
+                } else if (column.isPresent()) {
+                    name = column.get().text("name").orElse(member.name());
+                    fields.putIfAbsent(name, new DataEntity.Field(name, dataType(member, column.get()), isNullable(member, column.get()), null));
+                }
+                if (key == null && name != null && member.annotation("Id").isPresent()) {
+                    key = name;
+                }
+            }
+            if (owner == type) {
+                entities.put(type.fullName(), new DataEntity(type.fullName(), tableName(type), TABLE, List.copyOf(fields.values()),
+                    key == null ? DEFAULT_KEY : key, "Doctrine Entity: " + type.name()));
             }
         }
 
-        log.info("Found {} Doctrine entities and {} relationships", dataEntities.size(), relationships.size());
-
-        return buildSuccessResult(
-            List.of(),           // No components
-            List.of(),           // No dependencies
-            List.of(),           // No API endpoints
-            List.of(),           // No message flows
-            dataEntities,        // Data entities
-            relationships,       // Relationships
-            List.of()            // No warnings
-        );
-    }
-
-    /**
-     * Checks if a file is in a standard Doctrine entity directory.
-     */
-    private boolean isEntityFile(Path file) {
-        String pathStr = file.toString().replace('\\', '/');
-        return pathStr.contains("/Entity/") || pathStr.endsWith("Entity.php");
-    }
-
-    /**
-     * Pre-filters files to only scan those likely to contain Doctrine entities.
-     */
-    private boolean shouldScanFile(Path file) throws IOException {
-        String content = readFileContent(file);
-        return content.contains("#[Entity]") || content.contains("@Entity") ||
-               content.contains("Doctrine\\ORM\\Mapping");
-    }
-
-    /**
-     * Parses a PHP file for Doctrine entity definitions.
-     */
-    private void parseEntityFile(Path file, List<DataEntity> dataEntities, List<Relationship> relationships)
-            throws IOException {
-        String content = readFileContent(file);
-
-        // Check if this file contains an Entity marker
-        Matcher entityMatcher = ENTITY_MARKER_PATTERN.matcher(content);
-        if (!entityMatcher.find()) {
-            return; // Not a Doctrine entity
+        /** Returns the entity whose table has a class. Classes that extend an entity can all be in one table. */
+        private PhpClass owner(PhpClass type) {
+            PhpClass current = type;
+            Set<String> seen = new HashSet<>();
+            while (current.parent() != null && seen.add(current.parent()) && classes.containsKey(current.parent())) {
+                current = classes.get(current.parent());
+                if (isEntity(current) && current.annotation("InheritanceType").flatMap(kind -> kind.first("value"))
+                    .filter(kind -> kind.contains("SINGLE_TABLE")).isPresent()) {
+                    return current;
+                }
+            }
+            return type;
         }
 
-        // Find class definition
-        Matcher classMatcher = CLASS_PATTERN.matcher(content);
-        if (!classMatcher.find()) {
-            return; // No class found
+        /** Returns the members of a class, and those of its traits and of base classes without a table. */
+        private List<Member> members(PhpClass type, Set<String> seen) {
+            List<Member> members = new ArrayList<>();
+            if (seen.add(type.fullName())) {
+                Stream.concat(type.traits().stream(), Stream.ofNullable(type.parent())).map(classes::get).filter(Objects::nonNull)
+                    .filter(other -> !isEntity(other)).forEach(other -> members.addAll(members(other, seen)));
+                members.addAll(type.members().stream().filter(member -> !member.isMethod()).toList());
+            }
+            return members;
         }
 
-        String className = classMatcher.group(1);
-        String namespace = extractNamespace(content);
-        String componentId = namespace.isEmpty() ? className : namespace + "\\" + className;
-
-        // Extract table name
-        String tableName = extractTableName(content, className);
-
-        // Extract primary key
-        String primaryKey = extractPrimaryKey(content);
-
-        // Extract fields
-        List<DataEntity.Field> fields = extractFields(content);
-
-        // Create data entity
-        DataEntity entity = new DataEntity(
-            componentId,
-            tableName,
-            DATA_ENTITY_TYPE,
-            fields,
-            primaryKey,
-            DESCRIPTION_PREFIX + className
-        );
-        dataEntities.add(entity);
-
-        // Extract relationships
-        extractRelationships(content, componentId, namespace, relationships);
-
-        log.debug("Found Doctrine entity: {} -> table: {}", componentId, tableName);
-    }
-
-    /**
-     * Extracts the namespace from PHP file content.
-     */
-    private String extractNamespace(String content) {
-        Matcher matcher = NAMESPACE_PATTERN.matcher(content);
-        return matcher.find() ? matcher.group(1) : "";
-    }
-
-    /**
-     * Extracts the table name from the entity or derives it from class name.
-     */
-    private String extractTableName(String content, String className) {
-        // Try PHP 8 attribute first
-        Matcher php8Matcher = PHP8_TABLE_PATTERN.matcher(content);
-        if (php8Matcher.find()) {
-            return php8Matcher.group(1);
+        /** Reads a relationship, and returns the column with the key if it is in the table of this entity. */
+        private String relation(PhpClass owner, Member member, Annotation relation, Map<String, DataEntity.Field> fields) {
+            Optional<String> reference = relation.first("targetEntity").or(() -> Optional.ofNullable(member.type()));
+            if (reference.isEmpty() || reference.get().endsWith("Collection")) {
+                return null;
+            }
+            String target = target(owner, reference.get());
+            boolean isKnown = classes.containsKey(target);
+            boolean isInverse = relation.named("mappedBy").isPresent() || relation.name().equals("OneToMany");
+            if (isInverse && isKnown) {
+                return null; // The other entity has the key
+            }
+            if (relation.name().equals("ManyToMany") && isKnown) {
+                joinTable(owner, member, classes.get(target));
+                return null;
+            }
+            relationships.add(new Relationship(owner.fullName(), isKnown ? owner(classes.get(target)).fullName() : target,
+                RelationshipType.DEPENDS_ON, relation.name() + " to " + target, TECHNOLOGY));
+            if (isInverse || relation.name().equals("ManyToMany")) {
+                return null;
+            }
+            Optional<Annotation> join = member.annotation("JoinColumn");
+            String column = join.flatMap(value -> value.text("name")).orElse(snake(member.name()) + "_id");
+            boolean isNullable = join.flatMap(value -> value.named("nullable")).map(value -> !value.equals("false")).orElse(true);
+            fields.putIfAbsent(column, new DataEntity.Field(column, isKnown ? keyType(classes.get(target)) : DEFAULT_KEY_TYPE, isNullable, null));
+            return column;
         }
 
-        // Try Doctrine annotation
-        Matcher annotationMatcher = ANNOTATION_TABLE_PATTERN.matcher(content);
-        if (annotationMatcher.find()) {
-            return annotationMatcher.group(1);
-        }
-
-        // Default: snake_case of class name
-        return toSnakeCase(className);
-    }
-
-    /**
-     * Extracts the primary key field from the entity.
-     */
-    private String extractPrimaryKey(String content) {
-        Matcher matcher = ID_PATTERN.matcher(content);
-        return matcher.find() ? matcher.group(1) : DEFAULT_PRIMARY_KEY;
-    }
-
-    /**
-     * Extracts fields from Column attributes/annotations.
-     */
-    private List<DataEntity.Field> extractFields(String content) {
-        List<DataEntity.Field> fields = new ArrayList<>();
-        java.util.Set<String> processedFields = new java.util.HashSet<>();
-
-        // Extract PHP 8 Column attributes
-        Matcher php8Matcher = PHP8_COLUMN_PATTERN.matcher(content);
-        while (php8Matcher.find()) {
-            String columnParams = php8Matcher.group(1);
-            String phpType = php8Matcher.group(2);
-            String fieldName = php8Matcher.group(3);
-
-            if (!processedFields.contains(fieldName)) {
-                String columnType = extractColumnType(columnParams, phpType);
-                boolean nullable = phpType.startsWith("?") || columnParams.contains("nullable: true") ||
-                                  columnParams.contains("nullable=true");
-                fields.add(new DataEntity.Field(fieldName, columnType, nullable, null));
-                processedFields.add(fieldName);
+        private void joinTable(PhpClass owner, Member member, PhpClass target) {
+            Optional<Annotation> join = member.annotation("JoinTable");
+            String name = join.flatMap(table -> table.text("name")).orElse(tableName(owner) + "_" + tableName(target));
+            List<String> columns = List.of(
+                member.annotation("JoinColumn").flatMap(column -> column.text("name")).orElse(snake(owner.name()) + "_id"),
+                member.annotation("InverseJoinColumn").flatMap(column -> column.text("name")).orElse(snake(target.name()) + "_id"));
+            if (entities.putIfAbsent(name, new DataEntity(name, name, TABLE, List.of(
+                new DataEntity.Field(columns.get(0), keyType(owner), false, null),
+                new DataEntity.Field(columns.get(1), keyType(target), false, null)), String.join(", ", columns),
+                "Doctrine join table: " + owner.name() + "." + member.name())) == null) {
+                for (PhpClass side : List.of(owner, target)) {
+                    relationships.add(new Relationship(name, owner(side).fullName(), RelationshipType.DEPENDS_ON,
+                        "ManyToMany: " + owner.name() + "." + member.name(), TECHNOLOGY));
+                }
             }
         }
 
-        // Extract Doctrine Column annotations
-        Matcher annotationMatcher = ANNOTATION_COLUMN_PATTERN.matcher(content);
-        while (annotationMatcher.find()) {
-            String columnParams = annotationMatcher.group(1);
-            String phpType = annotationMatcher.group(2);
-            String fieldName = annotationMatcher.group(3);
-
-            if (!processedFields.contains(fieldName)) {
-                String columnType = extractColumnType(columnParams, phpType);
-                boolean nullable = columnParams.contains("nullable=true") || columnParams.contains("nullable = true");
-                fields.add(new DataEntity.Field(fieldName, columnType, nullable, null));
-                processedFields.add(fieldName);
-            }
+        private static String target(PhpClass type, String reference) {
+            // Annotations can have the full name of a class as a text, which has no slash in front of it
+            String name = QUOTE.matcher(reference).replaceAll("").replace("\\\\", "\\");
+            return !name.equals(reference) && name.contains("\\") ? name.replaceFirst("^\\\\", "") : type.resolve(name);
         }
 
-        return fields;
-    }
-
-    /**
-     * Extracts column type from attribute/annotation parameters.
-     */
-    private String extractColumnType(String columnParams, String phpType) {
-        Matcher typeMatcher = COLUMN_TYPE_PATTERN.matcher(columnParams);
-        if (typeMatcher.find()) {
-            return typeMatcher.group(1);
-        }
-        // Fall back to PHP type
-        return phpType != null ? phpType.replace("?", "") : "mixed";
-    }
-
-    /**
-     * Extracts relationships from the entity.
-     */
-    private void extractRelationships(String content, String sourceEntity, String namespace,
-                                      List<Relationship> relationships) {
-        // Extract PHP 8 relationship attributes
-        Matcher php8Matcher = PHP8_RELATIONSHIP_PATTERN.matcher(content);
-        while (php8Matcher.find()) {
-            String relationshipType = php8Matcher.group(1);
-            String attributeContent = php8Matcher.group(2);
-
-            String targetEntity = extractTargetEntityPhp8(attributeContent, namespace);
-            if (targetEntity != null) {
-                addRelationship(sourceEntity, targetEntity, relationshipType, relationships);
-            }
+        private String keyType(PhpClass type) {
+            return members(type, new HashSet<>()).stream().filter(member -> member.annotation("Id").isPresent())
+                .flatMap(member -> member.annotation("Column").map(column -> dataType(member, column)).stream()).findFirst().orElse(DEFAULT_KEY_TYPE);
         }
 
-        // Extract Doctrine annotation relationships
-        Matcher annotationMatcher = ANNOTATION_RELATIONSHIP_PATTERN.matcher(content);
-        while (annotationMatcher.find()) {
-            String relationshipType = annotationMatcher.group(1);
-            String annotationContent = annotationMatcher.group(2);
-
-            String targetEntity = extractTargetEntityAnnotation(annotationContent, namespace);
-            if (targetEntity != null) {
-                addRelationship(sourceEntity, targetEntity, relationshipType, relationships);
-            }
+        private static String tableName(PhpClass type) {
+            return type.annotation("Table").flatMap(table -> table.first("name")).flatMap(SourceText::literal)
+                .map(name -> name.replace("`", "")).orElse(snake(type.name()));
         }
-    }
 
-    /**
-     * Extracts target entity from PHP 8 attribute content.
-     */
-    private String extractTargetEntityPhp8(String attributeContent, String namespace) {
-        Matcher matcher = PHP8_TARGET_ENTITY_PATTERN.matcher(attributeContent);
-        if (matcher.find()) {
-            String target = matcher.group(1);
-            if (!target.contains("\\")) {
-                return namespace.isEmpty() ? target : namespace + "\\" + target;
-            }
-            return target;
+        /** Returns the type of a column: a text, or a constant such as {@code Types::INTEGER}. */
+        private static String dataType(Member member, Annotation column) {
+            return column.named("type").map(type -> SourceText.literal(type)
+                    .orElse(type.substring(type.lastIndexOf(':') + 1).toLowerCase(Locale.ROOT)))
+                .orElse(member.type() == null ? "mixed" : member.type().replace("?", ""));
         }
-        return null;
-    }
 
-    /**
-     * Extracts target entity from Doctrine annotation content.
-     */
-    private String extractTargetEntityAnnotation(String annotationContent, String namespace) {
-        Matcher matcher = ANNOTATION_TARGET_ENTITY_PATTERN.matcher(annotationContent);
-        if (matcher.find()) {
-            String target = matcher.group(1);
-            if (!target.contains("\\")) {
-                return namespace.isEmpty() ? target : namespace + "\\" + target;
-            }
-            return target;
+        private static boolean isNullable(Member member, Annotation column) {
+            return column.named("nullable").map("true"::equals).orElse(member.type() != null && member.type().startsWith("?"));
         }
-        return null;
-    }
 
-    /**
-     * Adds a relationship to the list.
-     */
-    private void addRelationship(String sourceEntity, String targetEntity, String relationshipType,
-                                 List<Relationship> relationships) {
-        String description = relationshipType + " to " + targetEntity;
-
-        Relationship relationship = new Relationship(
-            sourceEntity,
-            targetEntity,
-            RelationshipType.DEPENDS_ON,
-            description,
-            RELATIONSHIP_TECHNOLOGY
-        );
-        relationships.add(relationship);
-
-        log.debug("Found relationship: {} --[{}]--> {}", sourceEntity, relationshipType, targetEntity);
-    }
-
-    /**
-     * Converts CamelCase to snake_case.
-     * Example: UserProfile -> user_profile
-     */
-    private String toSnakeCase(String camelCase) {
-        return camelCase.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase();
+        private static String snake(String name) {
+            return PhpNames.snake(name);
+        }
     }
 }

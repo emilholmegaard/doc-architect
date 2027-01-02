@@ -367,4 +367,34 @@ class DeploymentBuilderTest extends ScannerTestBase {
     void build_withEmptyProject_returnsNothing() {
         assertThat(deployment().isEmpty()).isTrue();
     }
+
+    @Test
+    void build_withAddressesInImagesAndDefaults_findsTheLinks() throws IOException {
+        createFile("docker-compose.yaml", """
+            services:
+              web: {build: web, image: shop/web}
+              cart: {build: {context: cart}, image: shop/cart}
+              ratings: {build: ratings, image: shop/ratings}
+              user: {image: shop/user}
+              catalogue: {image: shop/catalogue}
+            """);
+        createFile("web/Dockerfile", """
+            FROM nginx:1
+            # ENV OLD_HOST=ratings
+            ENV CART_HOST=cart \\
+                USER_HOST=user
+            """);
+        createFile("cart/Dockerfile", "FROM node:22\n");
+        createFile("cart/package.json", "{\"name\": \"cart\", \"main\": \"server.js\", \"dependencies\": {\"express\": \"4\"}}");
+        createFile("cart/server.js", "const host = process.env.CATALOGUE_HOST || 'catalogue';\nconst level = process.env.LEVEL || 'user';\n");
+        createFile("ratings/Dockerfile", "FROM php:8\n");
+        createFile("ratings/html/composer.json", "{}");
+        createFile("ratings/html/src/Kernel.php", "<?php\n$url = getenv('CATALOGUE_URL') ?: 'http://catalogue:8080';\n");
+
+        Deployment deployment = deployment();
+
+        assertThat(connections(deployment)).containsExactlyInAnyOrder(
+            "web CALLS cart", "web CALLS user", "cart CALLS catalogue", "ratings CALLS catalogue");
+        assertThat(containers(deployment)).contains("cart: SERVICE Express");
+    }
 }

@@ -283,4 +283,27 @@ CREATE TABLE IF NOT EXISTS settings (
             .containsExactlyInAnyOrder("orders id 2", "lines number 2");
         assertThat(result.relationships()).extracting(r -> r.description()).containsExactly("Foreign key: lines.order_id -> orders.id");
     }
+
+    @Test
+    void scan_withDroppedConstraints_leavesTheKeysOut() throws IOException {
+        createFile("migrations/V1__init.sql", """
+            CREATE TABLE users (id INT PRIMARY KEY);
+            CREATE TABLE orders (
+                id INT PRIMARY KEY,
+                user_id INT REFERENCES users(id),
+                payer_id INT,
+                owner_id INT REFERENCES users(id),
+                CONSTRAINT fk_payer FOREIGN KEY (payer_id) REFERENCES users(id)
+            );
+            """);
+        createFile("migrations/V2__drop.sql", """
+            ALTER TABLE orders DROP CONSTRAINT fk_payer;
+            ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_user_id_fkey;
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.relationships()).hasSize(1).first()
+            .satisfies(key -> assertThat(key.description()).contains("owner_id"));
+    }
 }

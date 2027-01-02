@@ -6,8 +6,8 @@ KNOWN = pathlib.Path(__file__).parent / "known.json"
 
 def path(text):
     verb, _, p = text.partition(" ")
-    p = re.sub(r"\{[^/]*?\}(?=/|$|\.)|<[^>]*>|[:*]\w+", "{}", p.split("?")[0])
-    return verb.upper() + " /" + re.sub(r"\{.*?\}", "{}", p).strip("/").lower()
+    p = re.sub(r"\{(?:[^{}]|\{[^{}]*\})*\}|<[^>]*>|[:*]\w+", "{}", p.split("?")[0])
+    return verb.upper() + " /" + p.strip("/").lower()
 
 
 def table(text):

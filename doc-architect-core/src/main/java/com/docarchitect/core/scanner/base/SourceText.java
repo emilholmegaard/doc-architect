@@ -45,7 +45,7 @@ public final class SourceText {
         while (position < text.length()) {
             int end = position + 1;
             if (isQuote(text.charAt(position))) {
-                end = stringEnd(text, position);
+                end = textEnd(text, position);
             } else if (text.startsWith("//", position) || text.startsWith("/*", position)) {
                 boolean block = text.charAt(position + 1) == '*';
                 int close = text.indexOf(block ? "*/" : "\n", position + (block ? 2 : 0));
@@ -73,7 +73,7 @@ public final class SourceText {
         for (int i = open; i < text.length(); i++) {
             char c = text.charAt(i);
             if (isQuote(c)) {
-                i = stringEnd(text, i) - 1;
+                i = textEnd(text, i) - 1;
             } else if (OPENING.indexOf(c) >= 0) {
                 depth++;
             } else if (CLOSING.indexOf(c) >= 0 && --depth == 0) {
@@ -95,7 +95,7 @@ public final class SourceText {
         for (int i = position; i < text.length(); i++) {
             char c = text.charAt(i);
             if (isQuote(c)) {
-                i = stringEnd(text, i) - 1;
+                i = textEnd(text, i) - 1;
             } else if (c == '{') {
                 depth++;
             } else if (c == '}' && --depth < 0) {
@@ -130,7 +130,7 @@ public final class SourceText {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             if (isQuote(c)) {
-                i = stringEnd(text, i) - 1;
+                i = textEnd(text, i) - 1;
             } else if (OPENING.indexOf(c) >= 0) {
                 depth++;
             } else if (CLOSING.indexOf(c) >= 0) {
@@ -232,8 +232,14 @@ public final class SourceText {
         return c == '"' || c == '\'' || c == '`';
     }
 
-    /** Returns the position after a string. A string with normal quotes ends at the latest at the end of the line. */
-    private static int stringEnd(String text, int start) {
+    /**
+     * Returns the position after a text. A text with normal quotes ends at the latest at the end of the line.
+     *
+     * @param text source code
+     * @param start position of the first quote
+     * @return position after the last quote
+     */
+    public static int textEnd(String text, int start) {
         char quote = text.charAt(start);
         if (text.startsWith("\"\"\"", start)) {
             int end = text.indexOf("\"\"\"", start + 3);

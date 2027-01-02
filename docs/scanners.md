@@ -40,18 +40,21 @@ What is read today:
 | Language | Services | Endpoints | Data entities | Messages | Calls to other services |
 |----------|----------|-----------|---------------|----------|-------------------------|
 | Java | yes | Spring, JAX-RS, Micronaut, gRPC | JPA, MongoDB | Kafka, RabbitMQ | yes |
-| Kotlin | yes | Spring, Micronaut | no | no | no |
+| Kotlin | yes | Spring, Micronaut | JPA | no | no |
 | C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework | Kafka, event bus | .NET Aspire, and URLs with the name of a service |
 | Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs | no | URLs with the name of a service |
 | Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy | Celery, Faust | URLs with the name of a service |
 | PHP | yes | Laravel, Symfony | Eloquent, Doctrine, Laravel migrations | no | URLs with the name of a service |
 | Ruby | yes | Rails | Rails schema and models | Sidekiq | URLs with the name of a service |
-| JavaScript, TypeScript | yes | Express, NestJS, Next.js | Prisma, TypeORM, MikroORM, Drizzle, Mongoose for NestJS | no | URLs with the name of a service |
+| JavaScript, TypeScript | yes | Express, NestJS, Next.js | Prisma, TypeORM, MikroORM, Drizzle, Mongoose for NestJS, MongoDB driver | no | URLs with the name of a service |
 | Rust | yes | Actix Web, Axum, Rocket | Diesel | no | URLs with the name of a service |
 | Elixir | yes | Phoenix | Ecto | no | URLs with the name of a service |
 | Swift, Scala, Dart and others | no | no | no | no | no |
 
-Settings in Docker Compose, Kubernetes, `.env` files and mounted files such as `nginx.conf` show the connections for every language.
+Settings in Docker Compose, Kubernetes, `.env` files, `ENV` lines of a Dockerfile and mounted files such as `nginx.conf` show the connections
+for every language. So do defaults in code, such as `process.env.CART_HOST || 'cart'`.
+
+Liquibase changelogs in XML, YAML and JSON are read for every language, as are SQL migrations.
 
 [ADR-030](adrs/030-routes-and-blind-spots.md) and [ADR-031](adrs/031-measure-with-open-source-systems.md) explain the choices. The
 [benchmark](https://github.com/emilholmegaard/doc-architect/tree/main/benchmark) measures the result with twelve open source systems.
@@ -157,6 +160,7 @@ Group: `java`
 | `micronaut-api` | Micronaut API Scanner | 50 |
 | `kotlin-spring-api` | Kotlin Spring API Scanner | 50 |
 | `jpa-entities` | JPA Entity Scanner | 60 |
+| `kotlin-jpa` | Kotlin JPA Scanner | 60 |
 | `mongodb` | MongoDB Scanner | 61 |
 | `java-http-client` | Java HTTP Client Scanner | 60 |
 | `grpc-service` | gRPC Service Implementation Scanner | 55 |
@@ -175,6 +179,7 @@ Group: `python`
 | `python-package-dependencies` | Python Package Dependency Scanner | 80 |
 | `python-api-schemas` | Python API Schema Scanner | 85 |
 | `django-apps` | Django App Scanner | 15 |
+| `django-rest` | Django Route Scanner | 50 |
 | `django-orm` | Django ORM Scanner | 61 |
 | `fastapi-rest` | FastAPI REST Scanner | 50 |
 | `flask-rest` | Flask REST Scanner | 51 |
@@ -258,6 +263,7 @@ Group: `javascript`
 | `nextjs-api` | Next.js API Scanner | 55 |
 | `prisma-schema` | Prisma Schema Scanner | 55 |
 | `typescript-entities` | TypeScript Entity Scanner | 55 |
+| `mongodb-collections` | MongoDB Collection Scanner | 55 |
 
 ### Rust
 
@@ -306,6 +312,7 @@ Group: `schema`
 | `graphql-schema` | GraphQL Schema Scanner | 60 |
 | `avro-schema` | Avro Schema Scanner | 70 |
 | `protobuf-schema` | Protobuf Schema Scanner | 60 |
+| `liquibase` | Liquibase Changelog Scanner | 60 |
 | `sql-migration` | SQL Migration Scanner | 60 |
 | `rest-event-flow` | REST Event Flow Scanner | 150 |
 

@@ -331,4 +331,34 @@ class DjangoOrmScannerTest extends ScannerTestBase {
         assertThat(result.relationships()).extracting(r -> r.sourceId() + " -> " + r.targetId())
             .containsExactlyInAnyOrder("Order -> User", "Order -> Order", "Order -> Shop", "GiftOrder -> Order");
     }
+
+    @Test
+    void scan_withKeysInABaseClass_givesThemToEachModel() throws IOException {
+        createFile("shop/base.py", """
+            from django.db import models
+            class AuditModel(models.Model):
+                created_by = models.ForeignKey("shop.User", on_delete=models.SET_NULL, null=True)
+                class Meta:
+                    abstract = True
+            """);
+        createFile("shop/models.py", """
+            from django.db import models
+            from .base import AuditModel
+            class User(models.Model):
+                name = models.CharField(max_length=10)
+            class Order(AuditModel):
+                items = models.ManyToManyField("Item", through="OrderItem")
+            class Item(AuditModel):
+                pass
+            class OrderItem(models.Model):
+                order = models.ForeignKey(Order, on_delete=models.CASCADE)
+                item = models.ForeignKey(Item, on_delete=models.CASCADE)
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).hasSize(4);
+        assertThat(result.relationships()).hasSize(4)
+            .filteredOn(relationship -> relationship.targetId().endsWith("User")).hasSize(2);
+    }
 }

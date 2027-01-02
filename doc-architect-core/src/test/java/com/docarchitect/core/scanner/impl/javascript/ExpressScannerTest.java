@@ -202,4 +202,11 @@ router.put('/profile', (req, res) => {});
         // Then: Should return false
         assertThat(applies).isFalse();
     }
+
+    @Test
+    void scan_withSettings_isNotARoute() throws IOException {
+        createFile("server.js", "app.listen(app.get('port'));\napp.get('/orders', list);\n");
+
+        assertThat(new ExpressScanner().scan(context).apiEndpoints()).extracting(endpoint -> endpoint.path()).containsExactly("/orders");
+    }
 }
