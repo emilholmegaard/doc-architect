@@ -108,6 +108,13 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
     // Regex compile flags
     private static final int REGEX_FLAGS = Pattern.DOTALL;
 
+    /** A column of FluentMigrator with a reference to another class: {@code WithColumn(nameof(Order.UserId)).AsInt32().ForeignKey<User>()}. */
+    private static final Pattern MIGRATOR_KEY = Pattern.compile(
+        "nameof\\((\\w+)\\.(\\w+)\\)(?:(?!nameof|;).)*?\\.ForeignKey<(\\w+)>", REGEX_FLAGS);
+
+    /** Messages to other systems can share a base class with entities. */
+    private static final Pattern MESSAGE = Pattern.compile("(?:Create|Update|Get|Delete|Add)\\w+(?:Request|Response)");
+
     /**
      * Regex to match DbContext class: public class AppDbContext : DbContext.
      * Captures: (1) class name.
@@ -258,6 +265,14 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             }
         }
 
+        for (Path csFile : csFiles) {
+            try {
+                addMigratorKeys(readFileContent(csFile), entityNames, relationships);
+            } catch (IOException e) {
+                log.warn("Failed to read file: {} - {}", csFile, e.getMessage());
+            }
+        }
+
         ScanStatistics statistics = statsBuilder.build();
         log.info("Found {} Entity Framework entities and {} relationships (success rate: {:.1f}%, overall parse rate: {:.1f}%)",
                 dataEntities.size(), relationships.size(), statistics.getSuccessRate(), statistics.getOverallParseRate());
@@ -272,6 +287,19 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             List.of(),
             statistics
         );
+    }
+
+    private static void addMigratorKeys(String content, Set<String> entityNames, List<Relationship> relationships) {
+        if (!content.contains(".ForeignKey<")) {
+            return;
+        }
+        Matcher key = MIGRATOR_KEY.matcher(content);
+        while (key.find()) {
+            if (entityNames.contains(key.group(1)) && entityNames.contains(key.group(3))) {
+                relationships.add(new Relationship(key.group(1), key.group(3), RelationshipType.DEPENDS_ON,
+                    "Foreign key: " + key.group(1) + "." + key.group(2) + " -> " + key.group(3), RELATIONSHIP_SOURCE));
+            }
+        }
     }
 
     /**
@@ -502,6 +530,10 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
 
             // Skip if already identified as an entity
             if (entityNames.contains(className)) {
+                continue;
+            }
+
+            if (MESSAGE.matcher(className).matches()) {
                 continue;
             }
 

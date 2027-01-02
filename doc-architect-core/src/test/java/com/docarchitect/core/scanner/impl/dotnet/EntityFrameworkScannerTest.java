@@ -606,4 +606,22 @@ public class Comment
         assertThat(result.relationships()).extracting(rel -> rel.sourceId() + ">" + rel.targetId())
             .containsExactlyInAnyOrder("Brand>Product", "Product>Brand");
     }
+
+    @Test
+    void scan_withFluentMigratorKeys_findsRelationships() throws IOException {
+        createFile("Domain/Order.cs", """
+            public partial class Customer : BaseEntity { public string Name { get; set; } }
+            public partial class Order : BaseEntity { public int CustomerId { get; set; } public int StoreId { get; set; } }
+            public class CreateOrderRequest : BaseEntity { public int CustomerId { get; set; } }
+            """);
+        createFile("Data/OrderBuilder.cs", """
+            table.WithColumn(nameof(Order.StoreId)).AsInt32()
+                .WithColumn(GetColumnName(typeof(Order), nameof(Order.CustomerId))).AsInt32().Nullable().ForeignKey<Customer>(onDelete: Rule.None);
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(e -> e.componentId()).containsExactlyInAnyOrder("Customer", "Order");
+        assertThat(result.relationships()).extracting(r -> r.description()).containsExactly("Foreign key: Order.CustomerId -> Customer");
+    }
 }
