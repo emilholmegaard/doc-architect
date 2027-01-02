@@ -167,4 +167,25 @@ class C4DiagramTest {
             new Relationship("m3", "j3", RelationshipType.DEPENDS_ON, null, null))))
             .contains("g0 <==>|2 / 1| g1", "linkStyle 0 ", "Red arrows connect directories", "package-dependencies.md");
     }
+
+    @Test
+    void context_withCallers_showsThemApart() {
+        List<Component> containers = new ArrayList<>(List.of(new Component("pay", "pay", ComponentType.SERVICE, null, null, ".", Map.of()),
+            new Component("whatsapp", "WhatsApp", ComponentType.EXTERNAL, null, null, null, Map.of())));
+        List<Relationship> relationships = new ArrayList<>(List.of(new Relationship("whatsapp", "pay", RelationshipType.CALLS, "webhooks", "HTTP")));
+        String few = context(containers, relationships);
+        assertThat(few).contains("c_whatsapp -->|webhooks| system").doesNotContain("system -->|HTTP| c_whatsapp", "system -->|Uses| c_whatsapp");
+
+        for (int i = 0; i < 9; i++) {
+            containers.add(new Component("e" + i, "E" + i, ComponentType.EXTERNAL, null, null, null, Map.of()));
+            relationships.add(new Relationship("pay", "e" + i, RelationshipType.CALLS, null, "HTTP"));
+        }
+        assertThat(context(containers, relationships)).contains("callers <-->|Webhooks and sign-in| system", "system -->|Uses| systems");
+    }
+
+    private static String context(List<Component> containers, List<Relationship> relationships) {
+        ArchitectureModel model = new ArchitectureModel("Shop", "1", null, List.of(), null, null, null, null, null,
+            null, new Deployment(containers, relationships), null, null);
+        return new MermaidGenerator().generate(model, DiagramType.C4_CONTEXT, GeneratorConfig.defaults()).content();
+    }
 }

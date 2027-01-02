@@ -40,7 +40,7 @@ doc-architect scan
 |---------|---------|
 | `init` | Create a `docarchitect.yaml` with default settings |
 | `validate` | Check `docarchitect.yaml` for unknown settings, scanners and missing directories |
-| `scan` | Scan the project and write the documentation. `--dry-run` only prints a summary |
+| `scan` | Scan the project and write the documentation. `--dry-run` only prints a summary, and `--code` also writes the classes to `code.json` |
 | `generate --type er-diagram` | Create diagrams again from the saved `model.json`, without scanning |
 | `diff --baseline model.json` | List what changed since a saved model |
 | `diff --base main` | List what changed since the branch left another branch |
@@ -221,6 +221,7 @@ See [Model and OpenAPI Export](docs/model-export.md) for the structure of both f
 docs/architecture/
 ├── index.md                       # Statistics and links to all files
 ├── model.json                     # Architecture model for generate and diff
+├── code.json                      # Classes and how they use each other (C4 level 4), with --code
 ├── overview/
 │   ├── system-context.md          # C4 level 1
 │   └── container-diagram.md       # C4 level 2

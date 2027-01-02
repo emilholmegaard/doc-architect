@@ -75,7 +75,8 @@ Any assistant that can start a local MCP server can use the tools. Use the full 
 }
 ```
 
-In Claude Desktop, this goes in `claude_desktop_config.json`. The server knows one project, so add one entry for each project.
+In Claude Desktop, this goes in `claude_desktop_config.json`. The server knows one project. To ask about
+several systems, see [One server for all your systems](#one-server-for-all-your-systems).
 Chats on a website can't start programs on your computer, and can't use it.
 
 ## Tools
@@ -93,6 +94,72 @@ The lists can be filtered. They show 50 elements unless the assistant asks for m
 conversation. The project is scanned at the first question, and again when files have changed.
 
 The server uses `docarchitect.yaml` if the project has one.
+
+## One server for all your systems
+
+With `--systems`, one server answers about every system you have scanned. It reads the saved results, so it doesn't need
+the source code. The directory has one directory for each system, with the `model.json` of its scan, and with the
+[findings of other tools](#findings-of-other-tools) in a directory `findings` or `ai-insights` if you have them:
+
+```
+output/
+├── shop/doc-architect/model.json
+├── shop/findings/trivy.json
+└── billing/model.json
+```
+
+```bash
+docker run --rm -i --network none --mount type=bind,src=/path/to/output,dst=/systems,readonly \
+  ghcr.io/emilholmegaard/doc-architect:latest mcp --systems /systems
+```
+
+| Tool | Answer |
+|------|--------|
+| `list_systems` | All systems with their size and technologies |
+| `search_systems` | Which systems use a library, product, external service, table or endpoint, with versions and files |
+
+The other tools need the name of a system. `check_changes` isn't there, because it needs the code.
+
+## Keep everything on your own hardware
+
+The server never uses the network, and with `--network none` Docker enforces it. What the server answers goes to the model
+of your assistant, so **the model decides whether anything leaves your computer**. Use a model that runs on your own
+hardware, for example with [Ollama](https://ollama.com).
+
+Ollama runs the model, but it doesn't connect to MCP servers itself. Use it with an assistant that can, such as
+[OpenCode](https://opencode.ai). In `opencode.json` of OpenCode 2, allow only the local provider:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "enabled_providers": ["ollama"],
+  "model": "ollama/qwen3:8b",
+  "share": "disabled",
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {"baseURL": "http://localhost:11434/v1"},
+      "models": {"qwen3:8b": {"tools": true}}
+    }
+  },
+  "mcp": {
+    "servers": {
+      "architecture": {
+        "type": "local",
+        "command": ["docker", "run", "--rm", "-i", "--network", "none",
+          "--mount", "type=bind,src=/path/to/output,dst=/systems,readonly",
+          "ghcr.io/emilholmegaard/doc-architect:latest", "mcp", "--systems", "/systems"]
+      }
+    }
+  }
+}
+```
+
+- `opencode mcp list` shows if the server is connected, and `opencode models` which models can be used. Without `enabled_providers`, the list has
+  models in the cloud too.
+- Ollama also offers models that run in its cloud, with `cloud` in their names. Start it with `OLLAMA_NO_CLOUD=1` to turn them off.
+- The model needs to support tools. Give it a context of at least 16,000 tokens with `OLLAMA_CONTEXT_LENGTH`.
+- The assistant itself can use the internet, for example for updates. Block that in your firewall if the results are confidential.
 
 ## Findings of other tools
 

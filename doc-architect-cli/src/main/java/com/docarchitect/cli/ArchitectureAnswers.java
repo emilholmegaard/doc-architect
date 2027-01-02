@@ -129,7 +129,7 @@ final class ArchitectureAnswers {
         }
         List<Dependency> libraries = model.dependencies().stream()
             .filter(dependency -> contains(library(dependency), search)).toList();
-        if (matches.isEmpty() && libraries.isEmpty()) {
+        if (matches.isEmpty() && libraries.isEmpty() && traces(search).isEmpty()) {
             return "No component, package or library matches \"" + search + "\". The scan may also have missed it.\n";
         }
 
@@ -152,7 +152,58 @@ final class ArchitectureAnswers {
                 .map(d -> library(d) + version(d)).toList()), DEFAULT_LIMIT);
         }
         libraryUsers(sb, search, libraries);
+        section(sb, "Where it is declared and imported", libraryUses(search), DEFAULT_LIMIT);
+        section(sb, "Evidence for connections", traces(search), DEFAULT_LIMIT);
         return sb.toString().strip() + "\n";
+    }
+
+    private List<String> libraryUses(String search) {
+        return model.libraryUses().stream().filter(use -> contains(use.library(), search)).map(use -> use.library()
+            + (use.version() == null ? "" : " " + use.version()) + " in " + name(use.componentId())
+            + (use.declaredIn() == null ? "" : ", declared in " + use.declaredIn() + ":" + use.line())
+            + (use.files() == 0 ? ", no import found" : ", imported by " + use.files() + (use.files() == 1 ? " file: " : " files: ")
+                + String.join(", ", use.examples()))).sorted().toList();
+    }
+
+    /** Shows the settings, code and endpoints that connect a container with others. */
+    private List<String> traces(String search) {
+        Map<String, String> containers = model.deployment().containers().stream()
+            .collect(Collectors.toMap(Component::id, Component::name, (first, second) -> first));
+        return model.deployment().traces().stream().map(trace -> containers.getOrDefault(trace.sourceId(), trace.sourceId()) + " → "
+                + containers.getOrDefault(trace.targetId(), trace.targetId()) + ": " + trace.kind().name().toLowerCase(Locale.ROOT).replace('_', ' ')
+                + " " + trace.text() + (trace.file() == null ? "" : " in " + trace.file() + (trace.line() > 0 ? ":" + trace.line() : "")))
+            .filter(line -> contains(line, search)).sorted().toList();
+    }
+
+    /**
+     * Lists everything with a text in its name, for a search in several systems.
+     *
+     * @param search part of a name
+     * @param limit most elements of each kind
+     * @return Markdown list; empty if nothing matches
+     */
+    String mentions(String search, int limit) {
+        StringBuilder sb = new StringBuilder();
+        mentions(sb, "Runs or external system", model.deployment().containers().stream()
+            .filter(container -> contains(container.name() + " " + container.technology(), search)).map(container -> describe(container)
+                + (container.type() == ComponentType.EXTERNAL ? ", external" : "")).toList(), limit);
+        mentions(sb, "Library", libraryUses(search), limit);
+        if (model.libraryUses().isEmpty()) {
+            mentions(sb, "Library", distinct(model.dependencies().stream().filter(d -> contains(library(d), search))
+                .map(d -> library(d) + version(d) + " in " + name(d.sourceComponentId())).toList()), limit);
+        }
+        mentions(sb, "Table or collection", model.dataEntities().stream().filter(entity -> contains(entity.name(), search))
+            .map(entity -> entity.name() + " in " + name(entity.componentId())).toList(), limit);
+        mentions(sb, "Endpoint", model.apiEndpoints().stream().filter(endpoint -> contains(endpoint.path(), search))
+            .map(endpoint -> endpoint.method() + " " + endpoint.path()).toList(), limit);
+        return sb.toString();
+    }
+
+    private static void mentions(StringBuilder sb, String kind, List<String> lines, int limit) {
+        lines.stream().limit(limit).forEach(line -> sb.append("- ").append(kind).append(": ").append(line).append('\n'));
+        if (lines.size() > limit) {
+            sb.append("- … and ").append(lines.size() - limit).append(" more of this kind\n");
+        }
     }
 
     private void libraryUsers(StringBuilder sb, String search, List<Dependency> libraries) {

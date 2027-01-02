@@ -7,12 +7,15 @@ import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.Deployment;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.RelationshipType;
+import com.docarchitect.core.model.Trace;
 import com.docarchitect.core.scanner.DeploymentFacts;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ServiceDirectories;
 import com.docarchitect.core.util.EventMap;
 import com.docarchitect.core.util.HostReferences;
+import com.docarchitect.core.util.SupportFiles;
 import com.docarchitect.core.util.Technology;
 
 import java.io.IOException;
@@ -71,6 +74,14 @@ public final class DeploymentBuilder {
         "(?:HOST(?:NAME)?|ENDPOINT|ADDR(?:ESS)?|SERVER|SERVICE|UR[LI])[\"'`\\])]*\\s*(?:,|\\|\\||\\?\\?|\\?:|\\bor\\b)\\s*[\"'`]([a-zA-Z][\\w-]*)[\"'`]");
     private static final Pattern DOCKER_SETTING = Pattern.compile("^ENV\\s+(?:.*\\\\\\R)*.*", Pattern.MULTILINE);
     private static final String DOCKERFILE = "Dockerfile";
+    private static final Pattern PUBLIC_URL = Pattern.compile("https?://([a-zA-Z0-9][\\w-]*(?:\\.[\\w-]+)+)((?:/[\\w./-]*)?)");
+    /** The part of an endpoint that says that another system calls it. */
+    private static final Pattern HOOK = Pattern.compile("(?i)(?:^|/)((?:[\\w-]*[_-])?(?:webhooks?|hooks?|callback)(?:[_-][\\w-]*)?)(?=/|$)");
+    private static final Pattern SUBSCRIBER = Pattern.compile("(?i)webhook|web_hook");
+    private static final Pattern ADDRESS_FIELD = Pattern.compile("(?i)url|endpoint|target_?address");
+    private static final Pattern INLINE_COMMENT = Pattern.compile("(?:^|\\s)(?://|#|\\*|/\\*|<!--)\\s");
+    private static final int MAX_TRACES = 5;
+    private static final int MAX_TEXT = 160;
     private static final Pattern COMMENT_LINE = Pattern.compile("^\\s*#.*$", Pattern.MULTILINE);
     private static final Pattern COMMENT = Pattern.compile("\\s*(//|#|\\*|/\\*)");
     private static final int MIN_NAME_LENGTH = 3;
@@ -121,6 +132,7 @@ public final class DeploymentBuilder {
     private record Detail(String description, String technology) {}
 
     private final ScanContext context;
+    private final String projectName;
     private final Path root;
     private final ServiceDirectories directories;
     private final List<Component> components;
@@ -129,15 +141,19 @@ public final class DeploymentBuilder {
     private final List<Dependency> dependencies;
     private final List<MessageFlow> flows;
     private final List<ApiEndpoint> endpoints;
+    private final List<DataEntity> entities;
+    private final Set<Trace> traces = new LinkedHashSet<>();
     private final Map<String, Node> nodes = new LinkedHashMap<>();
     private final Map<Link, Detail> links = new LinkedHashMap<>();
     /** Containers by other names, because deployment files for different platforms can use different ones. */
     private final Map<String, Node> aliases = new HashMap<>();
 
     private DeploymentBuilder(
-        ScanContext context, ServiceDirectories directories, List<Component> components, List<Relationship> relationships,
-        List<Dependency> dependencies, List<MessageFlow> flows, List<ApiEndpoint> endpoints
+        ScanContext context, String projectName, ServiceDirectories directories, List<Component> components, List<Relationship> relationships,
+        List<Dependency> dependencies, List<MessageFlow> flows, List<ApiEndpoint> endpoints, List<DataEntity> entities
     ) {
+        this.entities = entities;
+        this.projectName = projectName;
         this.context = context;
         this.root = context.rootPath().toAbsolutePath().normalize();
         this.directories = directories;
@@ -162,15 +178,16 @@ public final class DeploymentBuilder {
      * @param dependencies libraries of the components
      * @param flows message flows with their files
      * @param endpoints API endpoints of the components
+     * @param entities tables and collections
      * @return the deployment; empty if the project has no code
      */
     public static Deployment build(
         ScanContext context, ServiceDirectories directories, String projectName, List<DeploymentFacts> facts,
         List<Component> components, List<Relationship> relationships, List<Dependency> dependencies, List<MessageFlow> flows,
-        List<ApiEndpoint> endpoints
+        List<ApiEndpoint> endpoints, List<DataEntity> entities
     ) {
         DeploymentBuilder builder =
-            new DeploymentBuilder(context, directories, components, relationships, dependencies, flows, endpoints);
+            new DeploymentBuilder(context, projectName, directories, components, relationships, dependencies, flows, endpoints, entities);
         Collection<RunnableCode> units = RunnableCode.group(
             facts.stream().flatMap(fact -> fact.evidence().stream()).toList(), directories);
         builder.addDeclared(facts, units);
@@ -185,6 +202,8 @@ public final class DeploymentBuilder {
         builder.addResources(facts);
         builder.addMessages();
         builder.addStoresAndExternalSystems();
+        builder.addAddresses();
+        builder.addWebhooks();
         builder.addProcesses(facts);
         builder.markEntryPoints();
         return builder.result();
@@ -410,7 +429,7 @@ public final class DeploymentBuilder {
     /** A library next to the services belongs to the services that use it, and not to the directory above. */
     private Path owner(Component component, Set<Path> containerDirectories) {
         Path start = directory(component);
-        if (!component.metadata().containsKey("fullyQualifiedName") && !component.metadata().containsKey("appName")) {
+        if (!component.repository().equals(component.metadata().get("file")) && !component.metadata().containsKey("fullyQualifiedName") && !component.metadata().containsKey("appName")) {
             return start;
         }
         for (Path directory = start; directory != null; directory = directory.getParent()) {
@@ -488,9 +507,11 @@ public final class DeploymentBuilder {
                 Set<Integer> localPorts = HostReferences.localPorts(content);
                 nodes.values().stream().filter(target -> target.isMentioned(content)
                         || target.ports.stream().anyMatch(port -> localPorts.contains(port) && isUnique(port))).toList()
-                    .forEach(target -> sources.forEach(source -> link(source, target,
-                        STORES.contains(target.type) ? RelationshipType.USES : RelationshipType.CALLS, null,
-                        STORES.contains(target.type) ? null : "HTTP")));
+                    .forEach(target -> sources.forEach(source -> {
+                        trace(source, target, Trace.Kind.SETTING, target.name, file, lineOf(content, target));
+                        link(source, target, STORES.contains(target.type) ? RelationshipType.USES : RelationshipType.CALLS, null,
+                            STORES.contains(target.type) ? null : "HTTP");
+                    }));
             }
         });
     }
@@ -505,15 +526,24 @@ public final class DeploymentBuilder {
             if (sources.isEmpty()) {
                 return;
             }
-            read(file).lines().filter(line -> !COMMENT.matcher(line).lookingAt()).forEach(line ->
+            List<String> lines = read(file).lines().toList();
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
+                int number = i + 1;
+                if (COMMENT.matcher(line).lookingAt()) {
+                    continue;
+                }
                 Stream.of(URL_HOST, HOST_AND_PORT, DEFAULT_HOST).flatMap(pattern -> pattern.matcher(line).results())
                     .map(url -> url.group(url.groupCount()) != null ? url.group(url.groupCount()) : url.group(1))
                     .map(host -> nodesByHost.get(host.toLowerCase(Locale.ROOT)))
                     .filter(target -> target != null).forEach(target -> {
                         boolean isStore = STORES.contains(target.type);
-                        sources.forEach(source -> link(source, target, isStore ? RelationshipType.USES : RelationshipType.CALLS,
-                            null, isStore ? null : "HTTP"));
-                    }));
+                        sources.forEach(source -> {
+                            trace(source, target, Trace.Kind.CODE, line.strip(), file, number);
+                            link(source, target, isStore ? RelationshipType.USES : RelationshipType.CALLS, null, isStore ? null : "HTTP");
+                        });
+                    });
+            }
         });
     }
 
@@ -634,6 +664,13 @@ public final class DeploymentBuilder {
     private void addResources(List<DeploymentFacts> facts) {
         facts.stream().flatMap(deployment -> deployment.resources().stream()).forEach(resource ->
             nodesIn(resource.directory()).forEach(node -> {
+                if (resource.type() == ComponentType.EXTERNAL && resource.name().contains(".")) {
+                    String system = ExternalSystems.ofHost(resource.name());
+                    if (!isOwn(system)) {
+                        link(node, external(system), RelationshipType.USES, null, null);
+                    }
+                    return;
+                }
                 if (resource.type() == ComponentType.EXTERNAL) {
                     link(node, shared(resource.name(), resource.type(), resource.technology()), RelationshipType.USES, null, null);
                     return;
@@ -708,6 +745,126 @@ public final class DeploymentBuilder {
                 }
             });
         }
+    }
+
+    /** Finds the systems on the internet that the code calls, such as "https://graph.facebook.com/v18.0". */
+    private void addAddresses() {
+        Map<Path, List<Node>> nodesByDirectory = codeNodes().collect(Collectors.groupingBy(node -> node.directory));
+        context.findFiles("**/*.{" + SOURCE_EXTENSIONS + ",properties,yml,yaml,json}").forEach(file -> {
+            String name = file.getFileName().toString();
+            boolean isSetting = name.matches(".*\\.(properties|ya?ml|json)");
+            if (isSetting && !CONFIG_FILE.matcher(name).matches() || name.contains(".min.") || SupportFiles.matches(root.relativize(file.toAbsolutePath().normalize()).toString())) {
+                return;
+            }
+            List<Node> sources = nodesAround(directories.directoryOf(file), nodesByDirectory);
+            String content = sources.isEmpty() ? "" : read(file);
+            if (!content.contains("://") || name.endsWith(".js") && isPacked(content)) {
+                return;
+            }
+            List<String> lines = content.lines().toList();
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
+                int number = i + 1;
+                if (!line.contains("://") || COMMENT.matcher(line).lookingAt()) {
+                    continue;
+                }
+                PUBLIC_URL.matcher(line).results().filter(url -> !INLINE_COMMENT.matcher(line.substring(0, url.start())).find())
+                    .forEach(url -> ExternalSystems.ofAddress(url.group(1), url.group(2)).filter(system -> !isOwn(system)).ifPresent(system -> sources.forEach(source -> {
+                    Node target = external(system);
+                    // A browser also calls addresses of the system itself
+                    if (target.type == ComponentType.EXTERNAL) {
+                        trace(source, target, isSetting ? Trace.Kind.SETTING : Trace.Kind.CODE, url.group(), file, number);
+                        if (!isLinked(source, target)) {
+                            link(source, target, RelationshipType.CALLS, null, "HTTP");
+                        }
+                    }
+                })));
+            }
+        });
+    }
+
+    /** Code that a tool wrote for browsers has very long lines. */
+    private static boolean isPacked(String content) {
+        return content.length() > 20_000 && content.length() / (1 + content.chars().filter(c -> c == '\n').count()) > 300;
+    }
+
+    /** The site of the product itself isn't another system. */
+    private boolean isOwn(String system) {
+        String name = key(system).replace("-", "");
+        return Stream.of(projectName, root.getFileName().toString()).map(text -> key(text).replace("-", ""))
+            .anyMatch(own -> own.equals(name) || own.length() > MIN_NAME_LENGTH && name.startsWith(own) || name.length() > MIN_NAME_LENGTH + 1 && own.startsWith(name));
+    }
+
+    private Node external(String name) {
+        return shared(name, ComponentType.EXTERNAL, null);
+    }
+
+    /** Finds endpoints that other systems call, and systems of customers that this one calls. */
+    private void addWebhooks() {
+        for (ApiEndpoint endpoint : endpoints) {
+            Matcher hook = HOOK.matcher(endpoint.path());
+            if (!hook.find()) {
+                continue;
+            }
+            boolean isWebhook = hook.group(1).toLowerCase(Locale.ROOT).contains("hook");
+            Optional<String> system = Stream.of(endpoint.path().substring(hook.end(1)), endpoint.path().substring(0, hook.start(1)))
+                .map(text -> text.replaceAll("[:{<][^/]*", "")).flatMap(text -> ExternalSystems.ofWord(text, false).or(() ->
+                    isWebhook && !text.contains("/api/") ? ExternalSystems.ofWord(text, true) : Optional.empty()).stream()).findFirst();
+            // "POST /webhooks/:id" manages webhooks, and "POST /webhooks/orders" receives one
+            boolean isReceiver = isWebhook && endpoint.method().equalsIgnoreCase("POST")
+                && endpoint.path().substring(hook.end(1)).matches("/[a-z][\\w-]+.*") && endpoint.path().substring(0, hook.start(1)).matches("/?");
+            if (system.isEmpty() && !isReceiver) {
+                continue;
+            }
+            Component component = componentsById.get(endpoint.componentId());
+            String file = component == null ? null : Stream.of("file", "filePath", "sourceFile")
+                .map(component.metadata()::get).filter(path -> path != null).findFirst().orElse(null);
+            serverOf(endpoint.componentId()).forEach(node -> {
+                if (node.type == ComponentType.SERVICE || node.type == ComponentType.API_GATEWAY) {
+                    Node source = external(system.orElse(ExternalSystems.SENDERS));
+                    traces.add(new Trace(source.id, node.id, isWebhook ? Trace.Kind.WEBHOOK_IN : Trace.Kind.SIGN_IN, endpoint.method() + " " + endpoint.path(), file, 0));
+                    link(source, node, RelationshipType.CALLS, isWebhook ? "webhooks" : "sign-in", "HTTP");
+                }
+            });
+        }
+        entities.stream().filter(entity -> SUBSCRIBER.matcher(entity.name() + " " + entity.componentId() + " " + entity.description()).find())
+            .filter(entity -> Set.of("table", "collection").contains(entity.type()))
+            .forEach(entity -> entity.fields().stream().filter(field -> ADDRESS_FIELD.matcher(field.name()).find()).findFirst().ifPresent(field ->
+                containersWithEntity(entity).forEach(node -> {
+                    Node target = external(ExternalSystems.RECEIVERS);
+                    traces.add(new Trace(node.id, target.id, Trace.Kind.WEBHOOK_OUT, entity.name() + "." + field.name(), entity.source(), 0));
+                    link(node, target, RelationshipType.CALLS, "webhooks", "HTTP");
+                })));
+    }
+
+    /** Workers often have the same code as the server, but only the server has a port. */
+    private List<Node> serverOf(String componentId) {
+        List<Node> known = containersOf(componentId);
+        List<Node> all = known.isEmpty() && codeNodes().count() == 1 ? codeNodes().toList() : known;
+        List<Node> servers = all.stream().filter(node -> !node.ports.isEmpty()).toList();
+        return servers.isEmpty() ? all.stream().limit(1).toList() : servers;
+    }
+
+    private List<Node> containersWithEntity(DataEntity entity) {
+        return entity.source() != null ? containersWith(entity.source()) : codeNodes().count() == 1 ? codeNodes().toList() : List.of();
+    }
+
+    private void trace(Node source, Node target, Trace.Kind kind, String text, Path file, int line) {
+        String path = root.relativize(file.toAbsolutePath().normalize()).toString().replace('\\', '/');
+        long same = traces.stream().filter(trace -> trace.sourceId().equals(source.id) && trace.targetId().equals(target.id) && trace.kind() == kind).count();
+        if (source != target && same < MAX_TRACES) {
+            traces.add(new Trace(source.id, target.id, kind, text.length() > MAX_TEXT ? text.substring(0, MAX_TEXT) + "..." : text, path, line));
+        }
+    }
+
+    private static int lineOf(String content, Node target) {
+        List<String> lines = content.lines().toList();
+        for (int i = 0; i < lines.size(); i++) {
+            if (target.isMentioned(lines.get(i))) {
+                return i + 1;
+            }
+        }
+        return 0;
     }
 
     private void addRelationalDatabase(Node node, List<Technology> drivers) {
@@ -785,13 +942,28 @@ public final class DeploymentBuilder {
         entryPoints.forEach(node -> node.isEntryPoint = true);
     }
 
+    /** Adds the libraries that show a connection, for the products that a container is linked to. */
+    private void addLibraryTraces() {
+        for (Node node : codeNodes().toList()) {
+            dependencies(node).filter(Dependency::direct).forEach(dependency -> Technology.ofLibrary(dependency).ifPresent(technology ->
+                links.keySet().stream().filter(link -> link.source().equals(node.id)).map(link -> nodes.get(link.target())).distinct()
+                    .filter(target -> target.technology != null && List.of(target.technology.split(" or ")).contains(technology.name())
+                        || target.name.equals(technology.name()))
+                    .forEach(target -> traces.add(new Trace(node.id, target.id, Trace.Kind.LIBRARY,
+                        (dependency.groupId().isEmpty() || dependency.groupId().equals(dependency.artifactId()) ? "" : dependency.groupId() + ":") + dependency.artifactId()
+                            + (dependency.version() == null ? "" : " " + dependency.version()), null, 0)))));
+        }
+    }
+
     private Deployment result() {
+        addLibraryTraces();
         return new Deployment(
             nodes.values().stream().map(this::component).sorted(Comparator.comparing(Component::id)).toList(),
             links.entrySet().stream().map(entry -> new Relationship(entry.getKey().source(), entry.getKey().target(),
                     entry.getKey().type(), entry.getValue().description(), entry.getValue().technology()))
                 .sorted(Comparator.comparing(Relationship::sourceId).thenComparing(Relationship::targetId)
-                    .thenComparing(Relationship::type)).toList());
+                    .thenComparing(Relationship::type)).toList(),
+            traces.stream().filter(trace -> nodes.containsKey(trace.sourceId()) && nodes.containsKey(trace.targetId())).toList());
     }
 
     private Component component(Node node) {

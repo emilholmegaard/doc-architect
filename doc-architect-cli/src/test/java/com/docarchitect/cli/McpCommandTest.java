@@ -212,6 +212,48 @@ class McpCommandTest {
     }
 
     @Test
+    void server_withSavedSystems_answersWithoutTheirCode() throws Exception {
+        Path systems = Files.createDirectory(directory.resolve("output"));
+        for (String name : java.util.List.of("shop", "bank")) {
+            Path result = Files.createDirectories(systems.resolve(name).resolve("doc-architect"));
+            String library = name.equals("shop") ? "stripe-java" : "paypal-core";
+            Files.writeString(result.resolve("model.json"), """
+                {"projectName": "%1$s", "components": [{"id": "a", "name": "%1$s-api", "type": "SERVICE"}],
+                 "dependencies": [{"sourceComponentId": "a", "groupId": "com.pay", "artifactId": "%2$s", "version": "1.2", "scope": "compile", "direct": true}],
+                 "libraryUses": [{"library": "com.pay:%2$s", "version": "1.2", "componentId": "a", "declaredIn": "pom.xml", "line": 7, "files": 1, "examples": ["A.java:3"]}],
+                 "deployment": {"containers": [{"id": "api", "name": "api", "type": "SERVICE", "technology": "Spring"}], "relationships": []}}
+                """.formatted(name, library));
+        }
+        Path findings = Files.createDirectories(systems.resolve("shop/findings"));
+        Files.writeString(findings.resolve("trivy.json"), """
+            {"scanner": "trivy", "analyzed_at": "today", "summary": "Packages.", "findings": [
+              {"id": "1", "group": "packages", "title": "Old library", "severity": "high", "evidence": []}]}
+            """);
+        PipedOutputStream input = new PipedOutputStream();
+        System.setIn(new PipedInputStream(input));
+        PipedInputStream output = new PipedInputStream(1 << 20);
+        System.setOut(new PrintStream(new PipedOutputStream(output), true, StandardCharsets.UTF_8));
+        CompletableFuture<Integer> server = CompletableFuture.supplyAsync(() ->
+            new CommandLine(new DocArchitectCLI()).execute("mcp", "--systems", systems.toString()));
+        BufferedReader answers = new BufferedReader(new InputStreamReader(output, StandardCharsets.UTF_8));
+        ask(input, answers, "initialize", Map.of("protocolVersion", "2025-06-18", "capabilities", Map.of(),
+            "clientInfo", Map.of("name", "test", "version", "1")));
+        send(input, Map.of("jsonrpc", "2.0", "method", "notifications/initialized"));
+
+        assertThat(call(input, answers, "list_systems", Map.of())).contains("Scanned systems (2)", "bank", "shop", "Spring");
+        assertThat(call(input, answers, "search_systems", Map.of("text", "stripe")))
+            .contains("## shop", "pom.xml:7", "A.java:3", "Not found in: bank");
+        assertThat(call(input, answers, "architecture_overview", Map.of("system", "bank"))).contains("# bank", "paypal-core");
+        assertThat(call(input, answers, "search_findings", Map.of("system", "shop"))).contains("Old library");
+        assertThat(refusal(input, answers, "architecture_overview", Map.of())).contains("Give the name of a system", "bank, shop");
+        assertThat(refusal(input, answers, "list_entities", Map.of("system", "../shop"))).contains("There is no system");
+        assertThat(refusal(input, answers, "findings_overview", Map.of("system", "bank"))).contains("no findings of other tools");
+
+        input.close();
+        assertThat(server.get(20, TimeUnit.SECONDS)).isZero();
+    }
+
+    @Test
     void server_withoutProject_fails() {
         assertThat(run(new McpCommand(), directory.resolve("missing"))).isEqualTo(1);
         assertThat(new CommandLine(new DocArchitectCLI()).getSubcommands()).containsKey("mcp");
@@ -221,6 +263,13 @@ class McpCommandTest {
         throws IOException {
         JsonNode answer = ask(input, answers, "tools/call", Map.of("name", tool, "arguments", arguments));
         assertThat(answer.at("/result/isError").asBoolean()).as(answer.toString()).isFalse();
+        return answer.at("/result/content/0/text").asText();
+    }
+
+    private String refusal(PipedOutputStream input, BufferedReader answers, String tool, Map<String, Object> arguments)
+        throws IOException {
+        JsonNode answer = ask(input, answers, "tools/call", Map.of("name", tool, "arguments", arguments));
+        assertThat(answer.at("/result/isError").asBoolean()).as(answer.toString()).isTrue();
         return answer.at("/result/content/0/text").asText();
     }
 

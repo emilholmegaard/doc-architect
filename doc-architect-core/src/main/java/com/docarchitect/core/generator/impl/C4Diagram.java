@@ -141,13 +141,31 @@ final class C4Diagram {
         });
         List<Component> externals =
             deployment.containers().stream().filter(container -> container.type() == ComponentType.EXTERNAL).toList();
+        Map<String, String> incoming = new TreeMap<>();
+        deployment.relationships().forEach(relationship -> incoming.merge(relationship.sourceId(),
+            relationship.description() == null ? "HTTP" : relationship.description(), (first, second) -> first.contains(second) ? first : first + ", " + second));
         if (externals.size() > MAX_SINGLE_EXTERNAL_SYSTEMS) {
-            appendExternalSystems(sb, "systems", "External systems", externals);
-            line(sb, "system -->|Uses| systems");
+            List<Component> callers = externals.stream().filter(external -> incoming.containsKey(external.id())).toList();
+            List<Component> others = externals.stream().filter(external -> !incoming.containsKey(external.id())).toList();
+            if (!callers.isEmpty()) {
+                appendExternalSystems(sb, "callers", "External systems that also call this one", callers);
+                line(sb, "callers <-->|Webhooks and sign-in| system");
+            }
+            if (!others.isEmpty()) {
+                appendExternalSystems(sb, "systems", "External systems", others);
+                line(sb, "system -->|Uses| systems");
+            }
             return end(sb);
         }
         externals.forEach(external -> {
             appendContainer(sb, external);
+            if (incoming.containsKey(external.id())) {
+                line(sb, id(external.id()) + " -->" + arrowLabel(incoming.get(external.id())) + " system");
+            }
+            boolean isUsed = deployment.relationships().stream().anyMatch(relationship -> relationship.targetId().equals(external.id()));
+            if (!isUsed && incoming.containsKey(external.id())) {
+                return;
+            }
             boolean isCalled = deployment.relationships().stream().anyMatch(relationship ->
                 relationship.targetId().equals(external.id()) && relationship.type() == RelationshipType.CALLS);
             line(sb, "system -->|" + (isCalled ? "HTTP" : "Uses") + "| " + id(external.id()));
@@ -277,7 +295,7 @@ final class C4Diagram {
         switch (relationship.type()) {
             case PUBLISHES -> line(sb, source + " -.->" + arrowLabel(relationship.description()) + " " + target);
             case SUBSCRIBES -> line(sb, target + " -.->" + arrowLabel(relationship.description()) + " " + source);
-            case CALLS -> line(sb, source + " -->" + arrowLabel(relationship.technology()) + " " + target);
+            case CALLS -> line(sb, source + " -->" + arrowLabel(relationship.description() != null ? relationship.description() : relationship.technology()) + " " + target);
             default -> line(sb, source + " --> " + target);
         }
     }

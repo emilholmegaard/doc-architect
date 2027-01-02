@@ -135,9 +135,13 @@ docs/architecture/
 
 | Diagram | Shows |
 |---------|-------|
-| `overview/system-context.md` | Users, the system, and external systems such as payment providers |
+| `overview/system-context.md` | Users, the system, external systems such as payment providers, and those that call a webhook |
 | `overview/container-diagram.md` | Services, apps, databases, caches and message brokers, and how they use each other |
 | `components/component-diagram.md` | The classes of each service, and the modules of the project that it uses |
+| `code.json` | The classes with their fields and methods (C4 level 4), for tools that draw a part of them. Only with `scan --code` |
+
+`model.json` has the evidence: `deployment.traces` says which library, setting or line of code a connection comes from, and `libraryUses` which files
+import a library. Zero files means that no import was found, not that the library is unused.
 
 Docker Compose files, Kubernetes manifests, Terraform files and .NET Aspire hosts say best what runs. Without them, DocArchitect uses the frameworks and libraries in the code:
 a Spring Boot service with a PostgreSQL driver has a PostgreSQL database. Services are connected by what all languages have in

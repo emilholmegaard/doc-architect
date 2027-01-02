@@ -2,12 +2,15 @@ package com.docarchitect.core.export;
 
 import com.docarchitect.core.model.ApiEndpoint;
 import com.docarchitect.core.model.ArchitectureModel;
+import com.docarchitect.core.model.CodeType;
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.Deployment;
+import com.docarchitect.core.model.LibraryUse;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.Trace;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -20,6 +23,7 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Reads and writes an {@link ArchitectureModel} as JSON.
@@ -36,6 +40,8 @@ public final class ModelJson {
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .serializationInclusion(JsonInclude.Include.NON_NULL)
         .build();
+
+    private static final ObjectMapper CODE_MAPPER = JsonMapper.builder().serializationInclusion(JsonInclude.Include.NON_EMPTY).build();
 
     private ModelJson() {
         // Utility class
@@ -60,7 +66,8 @@ public final class ModelJson {
             sort(model.dataEntities(), entity -> entity.componentId() + ":" + entity.name()),
             sort(model.apiSchemas(), schema -> schema.sourceFile() + "#" + schema.name()),
             new Deployment(sort(model.deployment().containers(), Component::id),
-                sort(model.deployment().relationships(), Relationship::toString)),
+                sort(model.deployment().relationships(), Relationship::toString), sort(model.deployment().traces(), Trace::toString)),
+            sort(model.libraryUses(), LibraryUse::toString),
             null,
             null
         );
@@ -80,6 +87,22 @@ public final class ModelJson {
      */
     public static ArchitectureModel read(Path file) throws IOException {
         return MAPPER.readValue(file.toFile(), ArchitectureModel.class);
+    }
+
+    /**
+     * Writes the structure of the code, which is too large for the model.
+     *
+     * @param types types of the code
+     * @return JSON with one type on each line
+     */
+    public static String writeCode(List<CodeType> types) {
+        return types.stream().map(type -> {
+            try {
+                return CODE_MAPPER.writeValueAsString(type);
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("Failed to serialize " + type.id(), e);
+            }
+        }).collect(Collectors.joining(",\n", "[\n", "\n]\n"));
     }
 
     private static <T> List<T> sort(List<T> items, Function<T, String> key) {

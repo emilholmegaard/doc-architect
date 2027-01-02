@@ -3,10 +3,12 @@ package com.docarchitect.core.scanner.deployment;
 import com.docarchitect.core.model.ApiEndpoint;
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.ComponentType;
+import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.Deployment;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.scanner.ComponentReferences;
 import com.docarchitect.core.scanner.DeploymentFacts;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.Scanner;
@@ -14,6 +16,7 @@ import com.docarchitect.core.scanner.ScannerTestBase;
 import com.docarchitect.core.scanner.ServiceDirectories;
 import org.junit.jupiter.api.Test;
 
+import com.docarchitect.core.model.Trace;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -47,6 +50,7 @@ class DeploymentBuilderTest extends ScannerTestBase {
         List<MessageFlow> flows = new ArrayList<>();
         List<ApiEndpoint> endpoints = new ArrayList<>();
         List<DeploymentFacts> facts = new ArrayList<>();
+        List<DataEntity> entities = new ArrayList<>();
         ServiceLoader.load(Scanner.class).stream().map(ServiceLoader.Provider::get).filter(scanner -> scanner.appliesTo(context))
             .forEach(scanner -> {
                 ScanResult result = scanner.scan(context);
@@ -56,10 +60,13 @@ class DeploymentBuilderTest extends ScannerTestBase {
                 flows.addAll(result.messageFlows());
                 endpoints.addAll(result.apiEndpoints());
                 facts.add(result.deployment());
+                entities.addAll(result.dataEntities());
             });
+        ComponentReferences references = new ComponentReferences(components);
+        endpoints.replaceAll(references::link);
         ServiceDirectories directories = new ServiceDirectories(tempDir, repositories, components);
         return DeploymentBuilder.build(context, directories, "Shop", facts, components, relationships, dependencies,
-            directories.addServices(flows), endpoints);
+            directories.addServices(flows), endpoints, entities);
     }
 
     private Component withRelativePath(Component component) {
@@ -396,5 +403,52 @@ class DeploymentBuilderTest extends ScannerTestBase {
         assertThat(connections(deployment)).containsExactlyInAnyOrder(
             "web CALLS cart", "web CALLS user", "cart CALLS catalogue", "ratings CALLS catalogue");
         assertThat(containers(deployment)).contains("cart: SERVICE Express");
+    }
+
+    @Test
+    void build_withWebhooksAndAddresses_showsOtherSystemsAndWhereTheyAre() throws IOException {
+        createFiles(Map.of(
+            "pom.xml", pom("pay", "org.springframework.boot:spring-boot-starter-web", "com.stripe:stripe-java"),
+            "src/main/java/shop/App.java", SPRING_APP,
+            "src/main/java/shop/Hooks.java", """
+                package shop;
+                import org.springframework.web.bind.annotation.*;
+                @RestController
+                public class Hooks {
+                    // https://api.ignored.com/v1
+                    private static final String BOT = "https://api.telegram.org/bot";
+                    private static final String DOCS = "https://docs.github.com/en/rest";
+                    private static final String OWN = "https://api.shop.com/v1";
+                    @PostMapping("/webhooks/whatsapp")
+                    public void whatsapp() {}
+                    @PostMapping("/webhooks/deliveries")
+                    public void deliveries() {}
+                    @GetMapping("/google/callback")
+                    public void google() {}
+                    @PostMapping("/api/accounts/webhooks")
+                    public void manage() {}
+                }
+                """,
+            "src/main/java/shop/Webhook.java", """
+                package shop;
+                @Entity
+                @Table(name = "webhooks")
+                public class Webhook { @Id private Long id; private String url; }
+                """,
+            "src/main/resources/application.properties", "crm=https://api.hubapi.com/crm/v3\n"));
+
+        Deployment deployment = deployment();
+
+        assertThat(deployment.traces()).filteredOn(trace -> trace.kind() != Trace.Kind.LIBRARY)
+            .extracting(trace -> trace.sourceId() + " " + trace.kind() + " " + trace.targetId() + " " + trace.text())
+            .containsExactlyInAnyOrder(
+                "pay CODE telegram https://api.telegram.org/bot", "pay SETTING hubspot https://api.hubapi.com/crm/v3",
+                "whatsapp WEBHOOK_IN pay POST /webhooks/whatsapp", "systems-that-send-webhooks WEBHOOK_IN pay POST /webhooks/deliveries",
+                "google SIGN_IN pay GET /google/callback", "pay WEBHOOK_OUT systems-that-receive-webhooks webhooks.url");
+        assertThat(deployment.traces()).filteredOn(trace -> trace.kind() == Trace.Kind.CODE).singleElement()
+            .satisfies(trace -> assertThat(trace.file() + ":" + trace.line()).isEqualTo("src/main/java/shop/Hooks.java:6"));
+        assertThat(deployment.traces()).filteredOn(trace -> trace.kind() == Trace.Kind.LIBRARY)
+            .extracting(Trace::targetId, Trace::text).contains(org.assertj.core.groups.Tuple.tuple("stripe", "com.stripe:stripe-java 1"));
+        assertThat(connections(deployment)).contains("whatsapp CALLS pay", "pay CALLS telegram", "pay USES stripe");
     }
 }

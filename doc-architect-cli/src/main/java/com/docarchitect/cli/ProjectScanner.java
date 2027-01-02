@@ -10,6 +10,8 @@ import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.Scanner;
 import com.docarchitect.core.scanner.ServiceDirectories;
 import com.docarchitect.core.scanner.deployment.DeploymentBuilder;
+import com.docarchitect.core.util.CodeStructure;
+import com.docarchitect.core.util.LibraryUses;
 import com.docarchitect.core.util.TableMerger;
 import com.docarchitect.core.util.TableReferences;
 import org.slf4j.Logger;
@@ -491,7 +493,8 @@ final class ProjectScanner {
 
         Deployment deployment = DeploymentBuilder.build(createScanContext(config, null, scanResults), directories,
             projectName(config), scanResults.values().stream().filter(ScanResult::success).map(ScanResult::deployment).toList(),
-            allComponents, allRelationships, allDependencies, allMessageFlows, allApiEndpoints);
+            allComponents, allRelationships, allDependencies, allMessageFlows, allApiEndpoints, allDataEntities);
+        List<LibraryUse> libraryUses = LibraryUses.find(createScanContext(config, null, scanResults), allComponents, allDependencies);
 
         Set<String> scannedPatterns = scanners.stream()
             .filter(scanner -> scanResults.containsKey(scanner.getId()))
@@ -524,9 +527,21 @@ final class ProjectScanner {
             scanResults.values().stream().filter(ScanResult::success)
                 .flatMap(result -> result.apiSchemas().stream()).toList(),
             deployment,
+            libraryUses,
             qualityReport,
             scannerStats
         );
+    }
+
+    /**
+     * Reads the classes in the code, after a scan.
+     *
+     * @param config configuration of the project
+     * @param deployment containers of the scan
+     * @return types with the container that they belong to
+     */
+    List<CodeType> code(ProjectConfig config, Deployment deployment) {
+        return CodeStructure.read(createScanContext(config, null, Map.of()), deployment.containers());
     }
 
     /**

@@ -11,8 +11,11 @@ import com.docarchitect.core.model.RelationshipType;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Links findings from different scanners to the components they belong to.
@@ -26,7 +29,12 @@ public final class ComponentReferences {
     /** Metadata keys that hold another unique name of the component. */
     private static final List<String> ALIAS_KEYS = List.of("fullyQualifiedName", "modulePath");
 
+    /** An action of a Rails controller, such as {@code webhooks/line#process}. */
+    private static final Pattern RAILS_ACTION = Pattern.compile("([a-z][\\w/]*)#\\w+");
+
     private final Map<String, String> idsByAlias = new HashMap<>();
+    /** Rails controllers by their names in lower case without punctuation. */
+    private final Map<String, String> controllers = new HashMap<>();
 
     /**
      * Creates references to the given components.
@@ -44,7 +52,13 @@ public final class ComponentReferences {
             }
         }
         ambiguous.forEach(idsByAlias::remove);
+        components.stream().filter(component -> component.name().endsWith("Controller") && "ruby".equals(component.technology()))
+            .forEach(component -> controllers.putIfAbsent(plain(component.name()), component.id()));
         components.forEach(component -> idsByAlias.put(component.id(), component.id()));
+    }
+
+    private static String plain(String name) {
+        return name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     private void addAlias(String alias, String id, Set<String> ambiguous) {
@@ -82,7 +96,11 @@ public final class ComponentReferences {
      * @return endpoint with a resolved component
      */
     public ApiEndpoint link(ApiEndpoint endpoint) {
-        return new ApiEndpoint(resolve(endpoint.componentId()), endpoint.type(), endpoint.path(), endpoint.method(),
+        // Rails has its routes in one file, which isn't a component
+        Matcher action = RAILS_ACTION.matcher(String.valueOf(endpoint.description()));
+        String controller = !idsByAlias.containsKey(endpoint.componentId()) && action.matches()
+            ? controllers.get(plain(action.group(1)) + "controller") : null;
+        return new ApiEndpoint(controller != null ? controller : resolve(endpoint.componentId()), endpoint.type(), endpoint.path(), endpoint.method(),
             endpoint.description(), endpoint.requestSchema(), endpoint.responseSchema(), endpoint.authentication());
     }
 

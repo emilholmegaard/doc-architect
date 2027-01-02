@@ -24,6 +24,7 @@ import java.util.Objects;
  * @param dataEntities data entities (tables, collections, etc.)
  * @param apiSchemas types that API endpoints receive and return
  * @param deployment what runs when the system is deployed
+ * @param libraryUses where libraries are declared and imported
  * @param qualityReport overall scan quality metrics
  * @param scannerStatistics per-scanner execution statistics
  */
@@ -39,6 +40,7 @@ public record ArchitectureModel(
     List<DataEntity> dataEntities,
     List<ApiSchema> apiSchemas,
     Deployment deployment,
+    List<LibraryUse> libraryUses,
     ScanQualityReport qualityReport,
     Map<String, ScanStatistics> scannerStatistics
 ) {
@@ -74,10 +76,38 @@ public record ArchitectureModel(
         if (deployment == null) {
             deployment = Deployment.empty();
         }
+        libraryUses = libraryUses == null ? List.of() : libraryUses;
         if (dataEntities == null) {
             dataEntities = List.of();
         }
         // qualityReport and scannerStatistics can be null for backward compatibility
+    }
+
+    /**
+     * Creates a model without the uses of libraries.
+     *
+     * @param projectName name of the project
+     * @param projectVersion version of the project
+     * @param repositories names of the repositories
+     * @param components all components
+     * @param dependencies external dependencies
+     * @param relationships relationships between components
+     * @param apiEndpoints API endpoints
+     * @param messageFlows message flows
+     * @param dataEntities tables and collections
+     * @param apiSchemas schemas of APIs
+     * @param deployment what runs
+     * @param qualityReport quality of the scan, or null
+     * @param scannerStatistics statistics of each scanner, or null
+     */
+    public ArchitectureModel(
+        String projectName, String projectVersion, List<String> repositories, List<Component> components,
+        List<Dependency> dependencies, List<Relationship> relationships, List<ApiEndpoint> apiEndpoints,
+        List<MessageFlow> messageFlows, List<DataEntity> dataEntities, List<ApiSchema> apiSchemas, Deployment deployment,
+        ScanQualityReport qualityReport, Map<String, ScanStatistics> scannerStatistics
+    ) {
+        this(projectName, projectVersion, repositories, components, dependencies, relationships, apiEndpoints,
+            messageFlows, dataEntities, apiSchemas, deployment, List.of(), qualityReport, scannerStatistics);
     }
 
     /**
@@ -102,6 +132,6 @@ public record ArchitectureModel(
         Map<String, ScanStatistics> scannerStatistics
     ) {
         this(projectName, projectVersion, repositories, components, dependencies, relationships, apiEndpoints,
-            messageFlows, dataEntities, List.of(), null, qualityReport, scannerStatistics);
+            messageFlows, dataEntities, List.of(), null, List.of(), qualityReport, scannerStatistics);
     }
 }
