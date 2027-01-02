@@ -173,7 +173,7 @@ public class FastAPIScanner extends AbstractRegexScanner {
         PythonRouters routers = PythonRouters.read(context.rootPath(), pythonFiles);
         for (Path pythonFile : pythonFiles) {
             try {
-                parsePythonFile(pythonFile, PythonRouters.moduleName(context.rootPath(), pythonFile), routers, apiEndpoints, dependencyAliases);
+                parsePythonFile(pythonFile, PythonModules.moduleName(context.rootPath(), pythonFile), routers, apiEndpoints, dependencyAliases);
             } catch (Exception e) {
                 log.warn("Failed to parse Python file: {} - {}", pythonFile, e.getMessage());
             }

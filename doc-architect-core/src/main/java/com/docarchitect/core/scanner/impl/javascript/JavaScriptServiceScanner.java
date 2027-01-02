@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -62,7 +63,9 @@ public class JavaScriptServiceScanner extends AbstractServiceScanner {
     @Override
     protected List<Evidence> inspect(String path, Path file, String content) throws IOException {
         JsonNode project = json.readTree(content);
-        boolean starts = Stream.of("start", "dev", "serve").anyMatch(project.path("scripts")::has);
+        // Some images start the program without a script
+        boolean starts = Stream.of("start", "dev", "serve").anyMatch(project.path("scripts")::has)
+            || Files.exists(file.resolveSibling("Dockerfile"));
         if (!starts || LIBRARY_FIELDS.stream().anyMatch(project::has)) {
             return List.of();
         }

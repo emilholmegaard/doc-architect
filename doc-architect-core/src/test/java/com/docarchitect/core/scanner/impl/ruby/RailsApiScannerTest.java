@@ -418,4 +418,20 @@ class RailsApiScannerTest extends ScannerTestBase {
         // Then: Should return rails-api
         assertThat(id).isEqualTo("rails-api");
     }
+
+    @Test
+    void scan_withRoutesFile_leavesTheEndpointsToIt() throws IOException {
+        createFile("config/routes.rb", "Rails.application.routes.draw do\nend\n");
+        createFile("app/controllers/users_controller.rb", """
+            class UsersController < ApplicationController
+              def index
+              end
+            end
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.components()).hasSize(1);
+        assertThat(result.apiEndpoints()).isEmpty();
+    }
 }

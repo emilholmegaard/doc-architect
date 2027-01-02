@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 final class PythonClasses {
 
     private static final Pattern CLASS = Pattern.compile("^class\\s+(\\w+)\\s*(?:\\[[^\\]]*\\]\\s*)?(\\()?");
+    private static final Pattern METHOD = Pattern.compile("^(?:async\\s+)?def\\s+(\\w+)");
     private static final Pattern ASSIGNMENT = Pattern.compile("^(\\w+)\\s*(?::[^=]+)?=(?!=)\\s*(.+)", Pattern.DOTALL);
 
     /**
@@ -27,14 +28,25 @@ final class PythonClasses {
     }
 
     /**
+     * A method.
+     *
+     * @param name name
+     * @param decorators decorators as written, such as {@code @action(detail=True)}
+     */
+    record Method(String name, List<String> decorators) {
+    }
+
+    /**
      * A class.
      *
      * @param name name
      * @param bases base classes as written, without type parameters and named arguments
      * @param assignments assignments directly in its body, not in methods
      * @param inner classes directly in its body, such as {@code Meta}
+     * @param methods methods directly in its body
      */
-    record PythonClass(String name, List<String> bases, List<Assignment> assignments, List<PythonClass> inner) {
+    record PythonClass(String name, List<String> bases, List<Assignment> assignments, List<PythonClass> inner,
+                       List<Method> methods) {
     }
 
     private record Line(int indent, String text) {
@@ -57,15 +69,26 @@ final class PythonClasses {
         List<PythonClass> result = new ArrayList<>();
         // Blocks around the current line. The type is null for methods, conditions and loops.
         Deque<Open> blocks = new ArrayDeque<>();
+        List<String> decorators = new ArrayList<>();
         for (Line line : lines(source)) {
+            if (line.text().startsWith("@")) {
+                decorators.add(line.text());
+                continue;
+            }
+            List<String> above = List.copyOf(decorators);
+            decorators.clear();
             while (!blocks.isEmpty() && blocks.peek().indent() >= line.indent()) {
                 blocks.pop();
             }
             PythonClass around = blocks.isEmpty() ? null : blocks.peek().type();
             Matcher type = CLASS.matcher(line.text());
+            Matcher method = METHOD.matcher(line.text());
+            if (around != null && method.find()) {
+                around.methods().add(new Method(method.group(1), above));
+            }
             if (type.find()) {
                 PythonClass found = new PythonClass(type.group(1), type.group(2) == null ? List.of() : bases(line.text(), type.start(2)),
-                    new ArrayList<>(), new ArrayList<>());
+                    new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
                 (around == null ? result : around.inner()).add(found);
                 blocks.push(new Open(line.indent(), found));
             } else if (line.text().endsWith(":")) {

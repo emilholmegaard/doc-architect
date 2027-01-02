@@ -32,6 +32,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -65,6 +66,11 @@ public final class DeploymentBuilder {
     /** Addresses without a scheme, such as "tcp(catalogue-db:3306)" and "payment:50051". */
     private static final Pattern HOST_AND_PORT = Pattern.compile(
         "[\"'`(@=]([a-zA-Z][\\w-]*):\\d{2,5}\\b|\\bHost(?:[nN]ame)?\\(\"([a-zA-Z][\\w-]*)\"\\)");
+    /** The default of a setting with an address, such as {@code process.env.CART_HOST || 'cart'} and {@code getenv("CART_HOST", "cart")}. */
+    private static final Pattern DEFAULT_HOST = Pattern.compile(
+        "(?:HOST(?:NAME)?|ENDPOINT|ADDR(?:ESS)?|SERVER|SERVICE|UR[LI])[\"'`\\])]*\\s*(?:,|\\|\\||\\?\\?|\\?:|\\bor\\b)\\s*[\"'`]([a-zA-Z][\\w-]*)[\"'`]");
+    private static final Pattern DOCKER_SETTING = Pattern.compile("^ENV\\s+(?:.*\\\\\\R)*.*", Pattern.MULTILINE);
+    private static final String DOCKERFILE = "Dockerfile";
     private static final Pattern COMMENT_LINE = Pattern.compile("^\\s*#.*$", Pattern.MULTILINE);
     private static final Pattern COMMENT = Pattern.compile("\\s*(//|#|\\*|/\\*)");
     private static final int MIN_NAME_LENGTH = 3;
@@ -226,6 +232,10 @@ public final class DeploymentBuilder {
                         .orElse(new Technology(image == null ? "Docker" : Technology.imageName(image),
                             DATABASE_NAME.matcher(key(first.name())).find() ? ComponentType.DATABASE : ComponentType.SERVICE));
                     node = new Node(first.name(), technology.type(), technology.name());
+                    if (technology.type() == ComponentType.SERVICE) {
+                        // Nothing here knows the program, but the image is built from this directory
+                        node.directory = directory.filter(path -> !path.equals(root) && Files.exists(path.resolve(DOCKERFILE))).orElse(null);
+                    }
                 }
             }
             node.image = image;
@@ -452,6 +462,8 @@ public final class DeploymentBuilder {
             List<Node> sources;
             if (named != null && named.hasCode()) {
                 sources = List.of(named);
+            } else if (fileName.equals(DOCKERFILE)) {
+                sources = nodesByDirectory.getOrDefault(directories.directoryOf(file), List.of());
             } else if (!CONFIG_FILE.matcher(fileName).matches() || file.toString().replace('\\', '/').matches(".*/resources/.+/.*")) {
                 return;
             } else if (fileName.endsWith(".conf")) {
@@ -459,7 +471,9 @@ public final class DeploymentBuilder {
             } else {
                 sources = nodesByDirectory.getOrDefault(directories.directoryOf(file), List.of());
             }
-            String content = sources.isEmpty() ? "" : COMMENT_LINE.matcher(read(file)).replaceAll("");
+            String text = sources.isEmpty() ? "" : COMMENT_LINE.matcher(read(file)).replaceAll("");
+            String content = !fileName.equals(DOCKERFILE) ? text
+                : DOCKER_SETTING.matcher(text).results().map(MatchResult::group).collect(Collectors.joining("\n"));
             // Deployment files have their own scanners
             if (!sources.isEmpty() && !KUBERNETES_FILE.matcher(content).find()) {
                 Set<Integer> localPorts = HostReferences.localPorts(content);
@@ -478,12 +492,12 @@ public final class DeploymentBuilder {
         nodes.values().forEach(node -> node.hosts.forEach(host -> nodesByHost.putIfAbsent(host.toLowerCase(Locale.ROOT), node)));
         Map<Path, List<Node>> nodesByDirectory = codeNodes().collect(Collectors.groupingBy(node -> node.directory));
         context.findFiles("**/*.{" + SOURCE_EXTENSIONS + "}").forEach(file -> {
-            List<Node> sources = nodesByDirectory.getOrDefault(directories.directoryOf(file), List.of());
+            List<Node> sources = nodesAround(directories.directoryOf(file), nodesByDirectory);
             if (sources.isEmpty()) {
                 return;
             }
             read(file).lines().filter(line -> !COMMENT.matcher(line).lookingAt()).forEach(line ->
-                Stream.concat(URL_HOST.matcher(line).results(), HOST_AND_PORT.matcher(line).results())
+                Stream.of(URL_HOST, HOST_AND_PORT, DEFAULT_HOST).flatMap(pattern -> pattern.matcher(line).results())
                     .map(url -> url.group(url.groupCount()) != null ? url.group(url.groupCount()) : url.group(1))
                     .map(host -> nodesByHost.get(host.toLowerCase(Locale.ROOT)))
                     .filter(target -> target != null).forEach(target -> {
@@ -492,6 +506,16 @@ public final class DeploymentBuilder {
                             null, isStore ? null : "HTTP"));
                     }));
         });
+    }
+
+    /** The image of a service can be in a directory above its code, such as "ratings/Dockerfile" and "ratings/html/composer.json". */
+    private List<Node> nodesAround(Path directory, Map<Path, List<Node>> nodesByDirectory) {
+        for (Path path = directory; path != null && path.startsWith(root) && (path.equals(directory) || !path.equals(root)); path = path.getParent()) {
+            if (nodesByDirectory.containsKey(path)) {
+                return nodesByDirectory.get(path);
+            }
+        }
+        return List.of();
     }
 
     private boolean isUnique(int port) {

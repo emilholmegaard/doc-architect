@@ -523,4 +523,60 @@ class DoctrineEntityScannerTest extends ScannerTestBase {
         // Then: Should return false
         assertThat(applies).isFalse();
     }
+
+    @Test
+    void scan_withSharedClassesAndInverseSides_keepsTheTableWithTheKey() throws IOException {
+        createFile("src/Entity/IdTrait.php", """
+            <?php
+            namespace App\\Entity;
+            use Doctrine\\ORM\\Mapping as ORM;
+            trait IdTrait {
+                #[ORM\\Id]
+                #[ORM\\Column(name: 'id', type: 'integer')]
+                private ?int $id = null;
+            }
+            """);
+        createFile("src/Entity/Order.php", """
+            <?php
+            namespace App\\Entity;
+            use Doctrine\\ORM\\Mapping as ORM;
+            #[ORM\\Table(name: 'shop_orders')]
+            #[ORM\\Entity(repositoryClass: OrderRepository::class)]
+            class Order {
+                use IdTrait;
+                #[ORM\\ManyToOne(targetEntity: User::class, inversedBy: 'orders')]
+                #[ORM\\JoinColumn(name: 'buyer', nullable: false)]
+                private ?User $user = null;
+                #[ORM\\ManyToMany(targetEntity: Tag::class)]
+                #[ORM\\JoinTable(name: 'order_tags')]
+                private Collection $tags;
+            }
+            """);
+        createFile("src/Entity/User.php", """
+            <?php
+            namespace App\\Entity;
+            use Doctrine\\ORM\\Mapping as ORM;
+            #[ORM\\Entity]
+            class User {
+                use IdTrait;
+                #[ORM\\OneToMany(mappedBy: 'user', targetEntity: Order::class)]
+                private Collection $orders;
+            }
+            """);
+        createFile("src/Entity/Tag.php", """
+            <?php
+            namespace App\\Entity;
+            use Doctrine\\ORM\\Mapping as ORM;
+            #[ORM\\Entity]
+            class Tag { use IdTrait; }
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(DataEntity::name)
+            .containsExactlyInAnyOrder("shop_orders", "user", "tag", "order_tags");
+        assertThat(result.dataEntities()).filteredOn(entity -> entity.name().equals("shop_orders")).first()
+            .satisfies(entity -> assertThat(entity.fields()).extracting(DataEntity.Field::name).containsExactly("id", "buyer"));
+        assertThat(result.relationships()).hasSize(3);
+    }
 }

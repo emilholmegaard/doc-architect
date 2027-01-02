@@ -138,4 +138,74 @@ class TypeScriptScannersTest extends ScannerTestBase {
         assertThat(keys(result)).containsExactlyInAnyOrder("Foreign key: albums.ownerId -> users",
             "Foreign key: team_members.team_id -> teams");
     }
+
+    @Test
+    void nest_withVersions_addsThemToThePaths() throws IOException {
+        createFile("api/main.ts", """
+            app.enableVersioning({ defaultVersion: '1', type: VersioningType.URI });
+            app.setGlobalPrefix('api', { exclude: ['sitemap.xml', `.well-known{/*rest}`, { path: 'health', method: RequestMethod.GET }] });
+            """);
+        createFile("api/config.ts", "export const MCP_ENDPOINT = '/mcp';");
+        createFile("api/app.controller.ts", """
+            @Controller('orders')
+            export class OrderController {
+              @Get() list() {}
+              @Get(':id') @Version('2') show() {}
+              @Version(['2', '3'])
+              @Post()
+              create() {}
+            }
+            @Controller({ path: 'tags', version: '4' })
+            export class TagController { @Get() list() {} }
+            @Controller()
+            export class RootController {
+              @Get('sitemap.xml') @Version(VERSION_NEUTRAL) map() {}
+              @Get('.well-known/oauth') @Version(VERSION_NEUTRAL) oauth() {}
+              @Get('health') @Version(VERSION_NEUTRAL) health() {}
+              @Post(`${MCP_ENDPOINT}/call`) @Version(VERSION_NEUTRAL) call() {}
+            }
+            """);
+
+        assertThat(routes(new NestApiScanner().scan(context))).containsExactlyInAnyOrder("GET /api/v1/orders", "GET /api/v2/orders/:id",
+            "POST /api/v2/orders", "POST /api/v3/orders", "GET /api/v4/tags", "GET /sitemap.xml", "GET /.well-known/oauth",
+            "GET /health", "POST /api/mcp/call");
+    }
+
+    @Test
+    void nest_withVersionsInAHeader_keepsThePaths() throws IOException {
+        createFile("main.ts", "app.enableVersioning({ type: VersioningType.HEADER, header: 'v', defaultVersion: '1' });");
+        createFile("a.controller.ts", "@Controller('a') export class A { @Get() @Version('2') get() {} }");
+
+        assertThat(routes(new NestApiScanner().scan(context))).containsExactly("GET /a");
+    }
+
+    @Test
+    void nest_withControllersInAnExpressRouter_addsItsPath() throws IOException {
+        createFile("live/env.ts", "const schema = z.object({ BASE_PATH: z.string().default(\"/live\"), PORT: z.string().default(\"3000\") });");
+        createFile("live/server.ts", """
+            this.app.use(env.BASE_PATH, this.router);
+            CONTROLLERS.forEach((controller) => registerController(this.router, controller, []));
+            """);
+        createFile("live/health.ts", "@Controller(\"/health\") export class Health { @Get(\"/\") check() {} }");
+
+        assertThat(routes(new NestApiScanner().scan(context))).containsExactly("GET /live/health");
+    }
+
+    @Test
+    void mongo_withDriver_returnsCollections() throws IOException {
+        createFile("user/server.js", """
+            const { MongoClient } = require('mongodb');
+            users = db.collection('users');
+            orders = db.collection<Order>("orders");
+            again = db.collection('users');
+            // db.collection('old')
+            """);
+        createFile("user/test/server.js", "require('mongodb'); db.collection('fixtures');");
+        createFile("other.js", "gallery.collection('photos');");
+
+        MongoCollectionScanner scanner = new MongoCollectionScanner();
+
+        assertThat(scanner.appliesTo(context)).isTrue();
+        assertThat(tables(scanner.scan(context))).containsExactly("users [null] ", "orders [null] ");
+    }
 }

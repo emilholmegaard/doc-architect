@@ -457,4 +457,40 @@ class SymfonyApiScannerTest extends ScannerTestBase {
         // API scanners should run after dependency scanners
         assertThat(scanner.getPriority()).isEqualTo(50);
     }
+
+    @Test
+    void scan_withImportsAndNamedArguments_returnsFullPaths() throws IOException {
+        createFile("config/routes.yaml", """
+            controllers:
+                resource: '../src/Controller/'
+                type: attribute
+                prefix: /{_locale}
+            api:
+                resource: '../src/Api/'
+                type: attribute
+                prefix: /api
+            """);
+        createFile("src/Controller/OrderController.php", """
+            <?php
+            namespace App\\Controller;
+            use Symfony\\Component\\Routing\\Attribute\\Route;
+            #[Route(path: '/orders')]
+            #[IsGranted('ROLE_USER')]
+            final class OrderController extends AbstractController
+            {
+                #[Route(path: '/{id}/edit', name: 'edit', requirements: ['id' => '\\d+'], methods: ['GET', 'POST'])]
+                public function edit(int $id): Response { return new Response('}'); }
+            }
+            """);
+        createFile("src/Api/PingController.php", """
+            <?php
+            namespace App\\Api;
+            use Symfony\\Component\\Routing\\Attribute\\Route;
+            #[Route(name: 'ping', path: '/ping')]
+            class PingController { public function __invoke(): Response { return new Response(); } }
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints()).extracting(endpoint -> endpoint.method() + " " + endpoint.path())
+            .containsExactlyInAnyOrder("GET /{_locale}/orders/{id}/edit", "POST /{_locale}/orders/{id}/edit", "GET /api/ping");
+    }
 }

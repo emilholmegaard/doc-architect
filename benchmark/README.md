@@ -115,3 +115,16 @@ and Maybe, which are harder to notice.
 
 After the scan, two mistakes in the answers were corrected from the source: a table in Ghostfolio that has another name in the database, and six paths in Tolgee
 that are constants. Before that, the result was 52%.
+
+The gaps above were then fixed, so **these six systems aren't unseen any more** either. All 3,302 known facts are found now, and 99% of what is reported
+is right (average over the measurements). That shows that the gaps are closed, and says nothing about other systems. The twelve systems and the first set
+have the same result as before.
+
+What is reported but not in the answers:
+
+- **Plane**: three paths of a library that describe the API.
+- **Tolgee**: two classes for temporary tables, and four foreign keys that are only in the Liquibase changelog.
+- **Maybe**: four foreign keys that are only in `schema.rb` or only in the code.
+- **Robot Shop**: a link to a second version of the payment service, which has the same address in Kubernetes.
+
+`score.py` read the two parameters in `/{a}-{b}` as one. This is corrected, and changed none of the earlier results.

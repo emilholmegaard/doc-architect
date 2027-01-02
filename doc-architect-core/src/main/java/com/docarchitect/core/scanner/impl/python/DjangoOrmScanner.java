@@ -13,7 +13,9 @@ import com.docarchitect.core.util.Technologies;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -56,7 +59,7 @@ public class DjangoOrmScanner extends AbstractScanner {
 
     private static final Set<String> MODEL = Set.of("models.Model", "Model");
     /** Base classes of libraries that are models themselves. Pydantic also has a {@code BaseModel}, which isn't one. */
-    private static final Pattern LIBRARY_MODEL = Pattern.compile("(?!BaseModel$)\\w+Model|Abstract(?:Base)?User|PolymorphicMPTTModel");
+    private static final Pattern LIBRARY_MODEL = Pattern.compile("(?!BaseModel$)\\w+Model|Abstract(?:Base)?User|AbstractBaseSession|PolymorphicMPTTModel");
     private static final Pattern USER_BASE = Pattern.compile("Abstract(?:Base)?User");
     private static final Pattern FIELD = Pattern.compile("^(?:\\w+\\.)*(\\w+Field|\\w*ForeignKey|ParentalKey)\\s*(?:\\[[^(]*\\]\\s*)?(\\()");
     private static final Pattern NULLABLE = Pattern.compile("\\bnull\\s*=\\s*True");
@@ -107,6 +110,7 @@ public class DjangoOrmScanner extends AbstractScanner {
     @Override
     public ScanResult scan(ScanContext context) {
         List<PythonClass> classes = new ArrayList<>();
+        Set<String> read = new HashSet<>();
         List<Path> files = Stream.of(PATTERN_MODELS_PY, PATTERN_MODELS_SUFFIX, PATTERN_MODELS_PACKAGE)
             .flatMap(context::findFiles).distinct().sorted().toList();
         boolean usesDjango = false;
@@ -116,12 +120,34 @@ public class DjangoOrmScanner extends AbstractScanner {
                 if (!NOT_DJANGO.matcher(content).find()) {
                     usesDjango |= content.contains("django.db") || content.contains("models.Model");
                     classes.addAll(PythonClasses.read(content));
+                    read.add(PythonModules.moduleName(context.rootPath(), file));
                 }
             } catch (IOException e) {
                 log.warn("Failed to read {}: {}", file, e.getMessage());
             }
         }
-        return usesDjango ? new Models(classes).result() : emptyResult();
+        if (!usesDjango) {
+            return emptyResult();
+        }
+        addBaseClasses(classes, read, PythonModules.of(context.rootPath(), context.findFiles("**/*.py").toList()));
+        return new Models(classes).result();
+    }
+
+    /** Adds the base classes in other files than those with models, such as {@code mixins.py}. They can have fields too. */
+    private static void addBaseClasses(List<PythonClass> classes, Set<String> read, PythonModules modules) {
+        Deque<String> todo = new ArrayDeque<>(new TreeSet<>(read));
+        while (!todo.isEmpty()) {
+            String module = todo.pop();
+            for (PythonClass type : modules.types(module)) {
+                for (String base : type.bases()) {
+                    String origin = base.matches("[\\w.]+") ? modules.resolve(module, base).module() : module;
+                    if (modules.contains(origin) && read.add(origin)) {
+                        classes.addAll(modules.types(origin));
+                        todo.push(origin);
+                    }
+                }
+            }
+        }
     }
 
     /** All models of a project, to follow base classes from file to file. */
@@ -174,6 +200,9 @@ public class DjangoOrmScanner extends AbstractScanner {
                 String column = assignment.name();
                 List<String> arguments = SourceText.arguments(assignment.value(), field.start(2));
                 boolean toMany = kind.endsWith("ManyToManyField");
+                if (toMany && assignment.value().matches("(?s).*\\bthrough\\s*=.*")) {
+                    continue; // The model in between has both keys
+                }
                 if (toMany || kind.endsWith("Key") || kind.endsWith("OneToOneField")) {
                     column = column + "_id";
                     String description = (toMany ? "Many to many: " + type.name() + "." + assignment.name()
@@ -233,7 +262,13 @@ public class DjangoOrmScanner extends AbstractScanner {
                     }
                     return name.equals("AUTH_USER_MODEL") || name.startsWith("get_user_model") ? user() : Optional.of(name);
                 })
-                .filter(name -> name.matches("\\w+"));
+                .filter(name -> name.matches("\\w+")).map(this::spelled);
+        }
+
+        /** Returns the name of a model as its class has it. Django ignores the case in texts such as "shop.order". */
+        private String spelled(String name) {
+            return byName.containsKey(name) ? name
+                : classes.stream().map(PythonClass::name).filter(name::equalsIgnoreCase).findFirst().orElse(name);
         }
 
         /** Returns the class of the users, which code only refers to by a setting. */

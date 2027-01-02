@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Base class for scanners that find REST endpoints by annotations on Java or Kotlin classes.
@@ -26,6 +27,7 @@ import java.util.Set;
 public abstract class AbstractJvmApiScanner extends AbstractScanner {
 
     private static final int PRIORITY = 50;
+    private static final Pattern ANNOTATION_TYPE = Pattern.compile("(?:annotation\\s+class|@interface)\\s+(\\w+)");
 
     /**
      * What a method annotation says about an endpoint.
@@ -72,10 +74,13 @@ public abstract class AbstractJvmApiScanner extends AbstractScanner {
 
     @Override
     public ScanResult scan(ScanContext context) {
-        List<JvmAnnotations.Type> types = files(context).stream()
-            .map(this::read)
-            .filter(this::usesFramework)
-            .flatMap(content -> JvmAnnotations.read(content).stream())
+        List<String> sources = files(context).stream().map(this::read).toList();
+        JvmConstants constants = new JvmConstants(sources);
+        Map<String, JvmAnnotations.Type> composed = composed(sources);
+        List<JvmAnnotations.Type> types = sources.stream()
+            .filter(content -> usesFramework(content) || composed.keySet().stream().anyMatch(name -> content.contains("@" + name)))
+            .flatMap(content -> JvmAnnotations.read(constants.inline(content)).stream())
+            .map(type -> withComposed(type, composed))
             .toList();
         Map<String, JvmAnnotations.Type> byName = new HashMap<>();
         types.forEach(type -> byName.putIfAbsent(type.name(), type));
@@ -91,6 +96,26 @@ public abstract class AbstractJvmApiScanner extends AbstractScanner {
         log.info("Found {} endpoints in {} types", endpoints.size(), types.size());
         return buildSuccessResult(List.of(), List.of(), endpoints.stream().distinct().toList(),
             List.of(), List.of(), List.of(), List.of());
+    }
+
+    /** Returns the annotations of the project that stand for those of a controller, such as {@code @InternalController}. */
+    private Map<String, JvmAnnotations.Type> composed(List<String> sources) {
+        Map<String, JvmAnnotations.Type> composed = new HashMap<>();
+        sources.stream().filter(content -> usesFramework(content) && ANNOTATION_TYPE.matcher(content).find())
+            .forEach(content -> JvmAnnotations.read(content).stream()
+                .filter(type -> ANNOTATION_TYPE.matcher(content).results().anyMatch(match -> match.group(1).equals(type.name())))
+                .filter(type -> !controllerPaths(type).isEmpty())
+                .forEach(type -> composed.putIfAbsent(type.name(), type)));
+        return composed;
+    }
+
+    /** Adds what a composed annotation stands for. Its own arguments go to the annotations in it that have none. */
+    private static JvmAnnotations.Type withComposed(JvmAnnotations.Type type, Map<String, JvmAnnotations.Type> composed) {
+        List<JvmAnnotations.Annotation> annotations = new ArrayList<>(type.annotations());
+        type.annotations().stream().filter(annotation -> composed.containsKey(annotation.name())).forEach(annotation ->
+            composed.get(annotation.name()).annotations().forEach(inner -> annotations.add(inner.arguments().isEmpty()
+                ? new JvmAnnotations.Annotation(inner.name(), annotation.arguments()) : inner)));
+        return new JvmAnnotations.Type(type.name(), type.qualifiedName(), type.supertypes(), annotations, type.methods(), type.properties());
     }
 
     private List<ApiEndpoint> endpoints(JvmAnnotations.Type type, List<String> basePaths, JvmAnnotations.Method method) {

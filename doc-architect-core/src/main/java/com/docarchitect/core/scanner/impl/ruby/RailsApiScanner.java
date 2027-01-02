@@ -173,6 +173,8 @@ public class RailsApiScanner extends AbstractAstScanner<RubyAst.RubyClass> {
         }
 
         int skippedFiles = 0;
+        // The routes say which paths exist. Without them, the names of the actions are the best that there is.
+        boolean hasRoutes = hasAnyFiles(context, "config/routes.rb", "**/config/routes.rb");
 
         // Parse each controller with three-tier fallback
         for (Path controllerFile : controllerFiles) {
@@ -194,7 +196,9 @@ public class RailsApiScanner extends AbstractAstScanner<RubyAst.RubyClass> {
             if (result.isSuccess()) {
                 for (ControllerData data : result.getData()) {
                     components.add(data.component);
-                    apiEndpoints.addAll(data.endpoints);
+                    if (!hasRoutes) {
+                        apiEndpoints.addAll(data.endpoints);
+                    }
                 }
             }
         }

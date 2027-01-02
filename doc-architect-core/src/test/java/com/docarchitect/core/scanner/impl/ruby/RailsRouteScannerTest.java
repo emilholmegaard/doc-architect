@@ -78,12 +78,12 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        // Should generate 7 RESTful routes
-        assertThat(endpoints).hasSize(7);
+        // Should generate 7 RESTful routes, with two methods for update
+        assertThat(endpoints).hasSize(8);
 
         // Verify all standard RESTful routes
         assertThat(endpoints).extracting(ApiEndpoint::method)
-            .containsExactlyInAnyOrder("GET", "GET", "POST", "GET", "GET", "PATCH", "DELETE");
+            .containsExactlyInAnyOrder("GET", "GET", "POST", "GET", "GET", "PATCH", "PUT", "DELETE");
 
         assertThat(endpoints).extracting(ApiEndpoint::path)
             .containsExactlyInAnyOrder(
@@ -92,7 +92,8 @@ class RailsRouteScannerTest extends ScannerTestBase {
                 "/users",           // create
                 "/users/:id",       // show
                 "/users/:id/edit",  // edit
-                "/users/:id",       // update
+                "/users/:id",       // update with PATCH
+                "/users/:id",       // update with PUT
                 "/users/:id"        // destroy
             );
 
@@ -115,8 +116,8 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        // Should generate 6 routes (no index for singular resource)
-        assertThat(endpoints).hasSize(6);
+        // Should generate 6 routes (no index for singular resource), with two methods for update
+        assertThat(endpoints).hasSize(7);
 
         assertThat(endpoints).extracting(ApiEndpoint::path)
             .containsExactlyInAnyOrder(
@@ -124,7 +125,8 @@ class RailsRouteScannerTest extends ScannerTestBase {
                 "/profile",       // create
                 "/profile",       // show
                 "/profile/edit",  // edit
-                "/profile",       // update
+                "/profile",       // update with PATCH
+                "/profile",       // update with PUT
                 "/profile"        // destroy
             );
     }
@@ -273,7 +275,7 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        assertThat(endpoints).hasSize(7);
+        assertThat(endpoints).hasSize(8);
 
         // All paths should be prefixed with /api
         assertThat(endpoints).allMatch(e -> e.path().startsWith("/api/posts"));
@@ -301,7 +303,7 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        assertThat(endpoints).hasSize(7);
+        assertThat(endpoints).hasSize(8);
 
         // All paths should be prefixed with /api/v1
         assertThat(endpoints).allMatch(e -> e.path().startsWith("/api/v1/users"));
@@ -327,7 +329,7 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        assertThat(endpoints).hasSize(7);
+        assertThat(endpoints).hasSize(8);
 
         // All paths should be prefixed with /admin
         assertThat(endpoints).allMatch(e -> e.path().startsWith("/admin/settings"));
@@ -350,7 +352,7 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        assertThat(endpoints).hasSize(7);
+        assertThat(endpoints).hasSize(8);
 
         // All paths should be prefixed with /admin
         assertThat(endpoints).allMatch(e -> e.path().startsWith("/admin/users"));
@@ -376,8 +378,8 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        // 3 resources × 7 routes each = 21 total
-        assertThat(endpoints).hasSize(21);
+        // 3 resources × 8 routes each = 24 total
+        assertThat(endpoints).hasSize(24);
 
         // Verify each resource has routes
         assertThat(endpoints).anyMatch(e -> e.path().startsWith("/users"));
@@ -407,8 +409,8 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        // 7 (users) + 2 (custom) + 7 (api/posts) + 1 (api/status) = 17
-        assertThat(endpoints).hasSize(17);
+        // 8 (users) + 2 (custom) + 8 (api/posts) + 1 (api/status) = 19
+        assertThat(endpoints).hasSize(19);
 
         // Verify custom routes
         assertThat(endpoints).anyMatch(e ->
@@ -439,8 +441,8 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        // 7 (users) + 1 (active) = 8, commented route should not be included
-        assertThat(endpoints).hasSize(8);
+        // 8 (users) + 1 (active) = 9, commented route should not be included
+        assertThat(endpoints).hasSize(9);
         assertThat(endpoints).noneMatch(e -> e.path().equals("/disabled"));
     }
 
@@ -511,9 +513,9 @@ class RailsRouteScannerTest extends ScannerTestBase {
         assertThat(result.success()).isTrue();
         List<ApiEndpoint> endpoints = result.apiEndpoints();
 
-        // 3 resources in api/v4 (7 each) + 1 custom + 7 users + 6 profile + 7 admin/settings
-        // = 21 + 1 + 7 + 6 + 7 = 42
-        assertThat(endpoints).hasSize(42);
+        // 3 resources in api/v4 (8 each) + 1 custom + 8 users + 7 profile + 8 admin/settings
+        // = 24 + 1 + 8 + 7 + 8 = 48
+        assertThat(endpoints).hasSize(48);
 
         // Verify API v4 routes
         assertThat(endpoints).anyMatch(e -> e.path().startsWith("/api/v4/projects"));
@@ -528,5 +530,64 @@ class RailsRouteScannerTest extends ScannerTestBase {
 
         assertThat(result.success()).isTrue();
         assertThat(result.apiEndpoints()).isEmpty();
+    }
+
+    private List<String> routes(String content) throws IOException {
+        createFile("config/routes.rb", "Rails.application.routes.draw do\n" + content + "end\n");
+        return scanner.scan(context).apiEndpoints().stream()
+            .map(endpoint -> endpoint.method() + " " + endpoint.path() + " " + endpoint.description()).toList();
+    }
+
+    @Test
+    void scan_withOptionsAndNesting_returnsOnlyTheRoutesThatExist() throws IOException {
+        assertThat(routes("""
+              resources :categories, only: %i[index update], path: "groups" do
+                get :search, on: :collection
+                member do
+                  post :publish
+                end
+                resources :posts, only: [:show], param: :slug, module: :category
+              end
+              resource :profile, only: :show, controller: "people" do
+                delete :avatar
+              end
+            """)).containsExactly(
+            "GET /groups categories#index", "PATCH /groups/:id categories#update", "PUT /groups/:id categories#update",
+            "GET /groups/search categories#search", "POST /groups/:id/publish categories#publish",
+            "GET /groups/:category_id/posts/:slug category/posts#show", "GET /profile people#show", "DELETE /profile/avatar people#avatar");
+    }
+
+    @Test
+    void scan_withOtherForms_readsThem() throws IOException {
+        assertThat(routes("""
+              root "pages#home"
+              get "up" => "rails/health#show", as: :health # get "no"
+              match "search(.:format)", to: "search#run", via: [:get, :post]
+              concern :likes do
+                post :like, on: :member
+              end
+              namespace :api, defaults: { format: 'json' } do
+                resources :photos, only: [], concerns: :likes
+                scope module: :v2, path: "two" do
+                  get "version",
+                    to: "meta#version"
+                end
+              end
+              if Rails.env.test?
+                get "test", to: "test#index"
+              end
+              if Feature.enabled?
+                resources :albums, only: :index, shallow: true do
+                  resources :tracks, only: [:index, :show]
+                end
+              end
+              direct :other do |entry|
+                route_for entry
+              end
+              devise_for :users
+            """)).containsExactly(
+            "GET / pages#home", "GET /up rails/health#show", "GET /search search#run", "POST /search search#run",
+            "POST /api/photos/:id/like api/photos#like", "GET /api/two/version api/v2/meta#version",
+            "GET /albums albums#index", "GET /albums/:album_id/tracks tracks#index", "GET /tracks/:id tracks#show");
     }
 }

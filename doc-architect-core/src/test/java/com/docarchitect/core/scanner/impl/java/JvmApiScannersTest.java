@@ -123,4 +123,52 @@ class JvmApiScannersTest extends ScannerTestBase {
         assertThat(new MicronautApiScanner().appliesTo(context)).isFalse();
         assertThat(new KotlinSpringApiScanner().appliesTo(context)).isFalse();
     }
+
+    @Test
+    void kotlinSpring_withComposedAnnotationAndConstants_resolvesThem() throws IOException {
+        createFile("InternalController.kt", """
+            package shop
+            import org.springframework.web.bind.annotation.*
+
+            @RestController
+            @RequestMapping
+            annotation class InternalController(
+                @get:AliasFor(annotation = RequestMapping::class, attribute = "value") val value: Array<String> = []
+            )
+            """);
+        createFile("Paths.kt", """
+            package shop
+            object Paths {
+                const val BASE = "/internal"
+                const val ORDERS = BASE + "/orders"
+            }
+            object Other { const val BASE = "/other" }
+            """);
+        createFile("DataController.kt", """
+            package shop
+            @InternalController(["/data"])
+            class DataController : AbstractDataController()
+            """);
+        createFile("AbstractDataController.kt", """
+            package shop
+            import org.springframework.web.bind.annotation.GetMapping
+            abstract class AbstractDataController {
+                @GetMapping("/generate") fun generate() {}
+            }
+            """);
+        createFile("OrderController.kt", """
+            package shop
+            import org.springframework.web.bind.annotation.*
+            @RestController
+            @RequestMapping("${Paths.ORDERS}/v1", Paths.ORDERS)
+            class OrderController {
+                @RequestMapping(Other.BASE, method = [RequestMethod.POST]) fun other() {}
+            }
+            """);
+
+        assertThat(routes(new KotlinSpringApiScanner().scan(context))).containsExactly(
+            "GET /data/generate shop.DataController.generate",
+            "POST /internal/orders/other shop.OrderController.other",
+            "POST /internal/orders/v1/other shop.OrderController.other");
+    }
 }

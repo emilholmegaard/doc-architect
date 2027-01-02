@@ -231,7 +231,7 @@ public class ExpressScanner extends AbstractAstScanner<JavaScriptAst.ExpressRout
             // Simple regex-based extraction for Express routes
             // Pattern: app.get('/path', ...) or router.post('/path', ...)
             java.util.regex.Pattern routePattern = java.util.regex.Pattern.compile(
-                "(?:app|router)\\.(get|post|put|delete|patch)\\s*\\(\\s*['\"`]([^'\"` ]+)['\"`]"
+                "(?:app|router)\\.(get|post|put|delete|patch)\\s*\\(\\s*['\"`]([^'\"` ]+)['\"`](?!\\s*\\))"
             );
             java.util.regex.Matcher matcher = routePattern.matcher(content);
 

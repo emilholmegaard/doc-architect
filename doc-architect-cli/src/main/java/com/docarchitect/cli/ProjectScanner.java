@@ -29,7 +29,7 @@ import java.util.stream.Stream;
 final class ProjectScanner {
 
     /** Scanners that read how the database is created. */
-    private static final Set<String> SQL_SCANNERS = Set.of("sql-migration", "laravel-migration");
+    private static final Set<String> SQL_SCANNERS = Set.of("sql-migration", "laravel-migration", "liquibase");
 
     static final String DEFAULT_CONFIG_FILE = "docarchitect.yaml";
 

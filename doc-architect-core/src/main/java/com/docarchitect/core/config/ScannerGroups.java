@@ -41,6 +41,7 @@ public final class ScannerGroups {
             "micronaut-api",
             "kotlin-spring-api",
             "jpa-entities",
+            "kotlin-jpa",
             "mongodb",
             "java-http-client",
             "grpc-service",
@@ -56,6 +57,7 @@ public final class ScannerGroups {
             "python-package-dependencies",
             "python-api-schemas",
             "django-apps",
+            "django-rest",
             "django-orm",
             "fastapi-rest",
             "flask-rest",
@@ -123,7 +125,8 @@ public final class ScannerGroups {
             "nestjs-api",
             "nextjs-api",
             "prisma-schema",
-            "typescript-entities"
+            "typescript-entities",
+            "mongodb-collections"
         )),
 
         // Rust ecosystem
@@ -160,6 +163,7 @@ public final class ScannerGroups {
             "graphql-schema",
             "avro-schema",
             "protobuf-schema",
+            "liquibase",
             "sql-migration",
             "rest-event-flow"
         )),
