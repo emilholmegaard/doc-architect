@@ -58,7 +58,8 @@ public final class QualityMetricsCalculator {
             calculateFindingsByConfidence(scanResults);
 
         // Detect quality gaps
-        List<QualityGap> gaps = detectQualityGaps(scanResults);
+        List<QualityGap> gaps = new ArrayList<>(detectQualityGaps(scanResults));
+        gaps.addAll(BlindSpots.find(scanResults, context));
 
         return new ScanQualityReport(
             totalFilesInProject,

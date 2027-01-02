@@ -9,6 +9,7 @@ import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.util.EventMap;
+import com.docarchitect.core.util.BlindSpots;
 
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -56,6 +57,9 @@ final class ArchitectureAnswers {
             .append(model.apiEndpoints().size()).append(" API endpoints, ")
             .append(model.dataEntities().size()).append(" data entities, ")
             .append(model.messageFlows().size()).append(" message flows.\n");
+        if (model.qualityReport() != null) {
+            section(sb, "What this result doesn't show", BlindSpots.messages(model.qualityReport().gaps()), DEFAULT_LIMIT);
+        }
 
         if (model.components().isEmpty() && model.apiEndpoints().isEmpty() && model.dataEntities().isEmpty()) {
             return sb.append("\nNothing was found. Check that the server runs in the project directory, "

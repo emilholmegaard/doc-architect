@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import com.docarchitect.core.config.ProjectConfig;
 import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.renderer.GeneratedOutput;
+import com.docarchitect.core.util.BlindSpots;
 
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
@@ -82,6 +83,9 @@ public class ScanCommand implements Callable<Integer> {
             ArchitectureModel model = scanner.scan(config);
             printModelSummary(model);
             scanner.failures().forEach(failure -> System.err.println("⚠ Scanner failed, its findings are missing: " + failure));
+            if (model.qualityReport() != null) {
+                BlindSpots.messages(model.qualityReport().gaps()).forEach(message -> System.err.println("⚠ " + message));
+            }
 
             if (dryRun) {
                 System.out.println("Dry run: no files written");

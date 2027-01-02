@@ -28,6 +28,29 @@ scanners:
 
 Directories that never hold a project's own code, such as `node_modules`, `target`, `venv` and `.git`, are always skipped.
 
+## Code that isn't read
+
+No tool knows every framework. If a project has code that no scanner reads, the result says so, for example
+"NestJS (24 files): endpoints are not in the result, because there is no scanner for it" or "Go: 40 files look like an API, but no endpoints were
+found". The messages are in the output of `scan`, in `index.md` under Known Gaps, and in the answer of `architecture_overview` in the
+[MCP server](ai-assistants.md).
+
+What is read today:
+
+| Language | Services | Endpoints | Data entities | Messages | Calls to other services |
+|----------|----------|-----------|---------------|----------|-------------------------|
+| Java | yes | Spring, JAX-RS, Micronaut, gRPC | JPA, MongoDB | Kafka, RabbitMQ | yes |
+| Kotlin | yes | Spring, Micronaut | no | no | no |
+| C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework | Kafka, event bus | only from .NET Aspire or settings |
+| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs | no | only from settings |
+| Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy | Celery, Faust | only from settings |
+| PHP | yes | Laravel, Symfony | Eloquent, Doctrine | no | only from settings |
+| Ruby | yes | Rails | no | Sidekiq | only from settings |
+| JavaScript, TypeScript | yes | Express | no | no | only from settings |
+| Rust, Swift, Scala and others | no | no | no | no | no |
+
+[ADR-030](adrs/030-routes-and-blind-spots.md) explains the choices.
+
 ## Package dependencies
 
 Six scanners read the imports in Java, Python, C#, Go, JavaScript/TypeScript and PHP, and report which packages use each other.
@@ -119,6 +142,8 @@ Group: `java`
 | `spring-components` | Spring Component Scanner | 15 |
 | `spring-rest-api` | Spring REST API Scanner | 50 |
 | `jaxrs-api` | JAX-RS API Scanner | 50 |
+| `micronaut-api` | Micronaut API Scanner | 50 |
+| `kotlin-spring-api` | Kotlin Spring API Scanner | 50 |
 | `jpa-entities` | JPA Entity Scanner | 60 |
 | `mongodb` | MongoDB Scanner | 61 |
 | `java-http-client` | Java HTTP Client Scanner | 60 |

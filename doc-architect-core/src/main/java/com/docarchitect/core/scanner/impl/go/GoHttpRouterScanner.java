@@ -3,10 +3,13 @@ package com.docarchitect.core.scanner.impl.go;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,6 +19,8 @@ import com.docarchitect.core.model.ApiType;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
+import com.docarchitect.core.scanner.base.RouteGroups;
+import com.docarchitect.core.scanner.base.SourceText;
 import com.docarchitect.core.util.Technologies;
 
 /**
@@ -66,17 +71,9 @@ import com.docarchitect.core.util.Technologies;
  *   <li>net/http (stdlib)</li>
  * </ul>
  *
- * <p><b>Regex Patterns:</b>
- * <ul>
- *   <li>{@code GIN_ROUTE}: {@code (\w+)\.(?:GET|POST|PUT|DELETE|PATCH)\("([^"]+)",\s*(\w+)}
- *   <li>{@code ECHO_ROUTE}: {@code (\w+)\.(?:GET|POST|PUT|DELETE|PATCH)\("([^"]+)",\s*(\w+)}
- *   <li>{@code CHI_ROUTE}: {@code (\w+)\.(?:Get|Post|Put|Delete|Patch)\("([^"]+)",\s*(\w+)}
- *   <li>{@code MUX_ROUTE}: {@code (\w+)\.HandleFunc\("([^"]+)",\s*(\w+)\)\.Methods\("([^"]+)"}
- *   <li>{@code FIBER_ROUTE}: {@code (\w+)\.(?:Get|Post|Put|Delete|Patch)\("([^"]+)",\s*(\w+)}
- *   <li>{@code NET_HTTP_ROUTE}: {@code http\.HandleFunc\("([^"]+)",\s*(\w+)}
- *   <li>{@code GROUP_ASSIGNMENT}: {@code (\w+)\s*:=\s*(\w+)\.Group\("([^"]+)"}
- *   <li>{@code CHI_ROUTE_GROUP}: {@code (\w+)\.Route\("([^"]+)",\s*func}
- * </ul>
+ * <p><b>Where the path of a route comes from:</b> groups can be in groups, in a field that another file uses
+ * (common with Gorilla Mux), or in a parameter of a function that adds routes. {@link RouteGroups} combines them.
+ * Frameworks with the same calls, such as Gitea's router, are found by the type of the variable.
  *
  * <p><b>Usage Example:</b>
  * <pre>{@code
@@ -109,69 +106,63 @@ public class GoHttpRouterScanner extends AbstractRegexScanner {
     private static final String FIBER_IMPORT = "github.com/gofiber/fiber";
     private static final String NET_HTTP_IMPORT = "net/http";
 
-    /**
-     * Gin route pattern: r.GET("/users/:id", getUser).
-     * Captures: (1) router variable, (2) path, (3) handler.
-     */
-    private static final Pattern GIN_ROUTE = Pattern.compile(
-        "(\\w+)\\.(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\\(\"([^\"]+)\",\\s*(\\w+)"
-    );
+    private static final List<String> FRAMEWORK_IMPORTS =
+        List.of(GIN_IMPORT, ECHO_IMPORT, CHI_IMPORT, MUX_IMPORT, FIBER_IMPORT);
 
-    /**
-     * Echo route pattern: e.GET("/users/:id", getUser).
-     * Captures: (1) router variable, (2) HTTP method, (3) path, (4) handler.
-     */
-    private static final Pattern ECHO_ROUTE = Pattern.compile(
-        "(\\w+)\\.(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\\(\"([^\"]+)\",\\s*(\\w+)"
-    );
+    private static final String NAME = "([A-Za-z_]\\w*(?:\\.\\w+)*)";
 
-    /**
-     * Chi route pattern: r.Get("/users/{id}", getUser).
-     * Captures: (1) router variable, (2) HTTP method, (3) path, (4) handler.
-     */
-    private static final Pattern CHI_ROUTE = Pattern.compile(
-        "(\\w+)\\.(Get|Post|Put|Delete|Patch|Head|Options)\\(\"([^\"]+)\",\\s*(\\w+)"
-    );
+    /** Types of variables that routes are added to, for example {@code *gin.RouterGroup} or {@code chi.Router}. */
+    private static final String ROUTER_TYPE = "\\*?(?:\\w+\\.)?\\w*(?:Router|RouterGroup|Mux|Engine|Echo|Group|App)";
 
-    /**
-     * Gorilla Mux route pattern: r.HandleFunc("/users/{id}", getUser).Methods("GET").
-     * Captures: (1) router variable, (2) path, (3) handler, (4) HTTP method.
-     */
-    private static final Pattern MUX_ROUTE = Pattern.compile(
-        "(\\w+)\\.HandleFunc\\(\"([^\"]+)\",\\s*(\\w+)\\)\\.Methods\\(\"([^\"]+)\""
-    );
+    private static final Pattern PACKAGE = Pattern.compile("^package\\s+(\\w+)", Pattern.MULTILINE);
 
-    /**
-     * Fiber route pattern: app.Get("/users/:id", getUser).
-     * Captures: (1) app variable, (2) HTTP method, (3) path, (4) handler.
-     */
-    private static final Pattern FIBER_ROUTE = Pattern.compile(
-        "(\\w+)\\.(Get|Post|Put|Delete|Patch|Head|Options)\\(\"([^\"]+)\",\\s*(\\w+)"
-    );
+    /** {@code v1 := r.Group("/v1")} and {@code users = api.PathPrefix("/users").Subrouter()}. */
+    private static final Pattern ASSIGNMENT = Pattern.compile("(?<![\\w.])" + NAME + "\\s*:?=\\s*" + NAME + "\\.(?=\\w+\\()");
+    private static final Pattern GROUP_CALL = Pattern.compile("^Group\\(");
+    private static final Pattern SUBROUTER = Pattern.compile("^[^\\n;]*\\.Subrouter\\(\\)");
+    private static final Pattern PATH_PREFIX = Pattern.compile("PathPrefix\\(");
 
-    /**
-     * net/http route pattern: http.HandleFunc("/users", usersHandler).
-     * Captures: (1) path, (2) handler.
-     */
-    private static final Pattern NET_HTTP_ROUTE = Pattern.compile(
-        "http\\.HandleFunc\\(\"([^\"]+)\",\\s*(\\w+)"
-    );
+    /** {@code r.Route("/users", func(r chi.Router) { ... })}. */
+    private static final Pattern BLOCK_GROUP = Pattern.compile("\\.(?:Group|Route)\\(");
+    private static final Pattern BLOCK_FUNCTION = Pattern.compile("func\\s*\\(\\s*(\\w*)[^)]*\\)\\s*\\{");
 
-    /**
-     * Route group assignment: v1 := r.Group("/api/v1").
-     * Captures: (1) group variable, (2) parent router, (3) prefix.
-     */
-    private static final Pattern GROUP_ASSIGNMENT = Pattern.compile(
-        "(\\w+)\\s*:=\\s*(\\w+)\\.Group\\(\"([^\"]+)\""
-    );
+    private static final Pattern FUNCTION = Pattern.compile("\\bfunc\\s+(?:\\([^)]*\\)\\s*)?(\\w+)(\\()");
+    private static final Pattern ROUTER_PARAMETER = Pattern.compile("(\\w+)\\s+" + ROUTER_TYPE);
+    private static final Pattern CALL = Pattern.compile("(?<!func )\\b(\\w+)\\(");
 
-    /**
-     * Chi Route group: r.Route("/api", func(r chi.Router) { ... }).
-     * Captures: (1) router variable, (2) prefix.
-     */
-    private static final Pattern CHI_ROUTE_GROUP = Pattern.compile(
-        "(\\w+)\\.Route\\(\"([^\"]+)\",\\s*func"
-    );
+    /** {@code r.GET("/users", list)}, {@code r.Get("/users", list)}. */
+    private static final Pattern VERB_ROUTE = Pattern.compile(
+        "\\.(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|Get|Post|Put|Delete|Patch|Head|Options|Any|All)\\(");
+
+    /** {@code r.HandleFunc("/users", list).Methods("GET")}, {@code mux.Handle("GET /users", list)}. */
+    private static final Pattern HANDLE_ROUTE = Pattern.compile("\\.(?:Handle|HandleFunc)\\(");
+
+    /** {@code r.Method("GET", "/users", list)}. */
+    private static final Pattern METHOD_ROUTE = Pattern.compile("\\.(?:Method|Methods|MethodFunc)\\(");
+
+    /** {@code r.Combo("/users").Get(list).Post(create)}. */
+    private static final Pattern COMBO_ROUTE = Pattern.compile("\\.Combo\\(");
+
+    private static final Pattern CHAINED_CALL = Pattern.compile("\\s*\\.\\s*(\\w+)\\(");
+    private static final Pattern HTTP_METHOD = Pattern.compile("http\\.Method(\\w+)|\"([A-Z]+(?:\\s*,\\s*[A-Z]+)*)\"");
+    private static final Pattern METHOD_AND_PATH = Pattern.compile("(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\\s+(/.*)");
+    private static final Pattern WRAPPED_HANDLER = Pattern.compile("^[\\w.\\[\\]*]+(?=\\()");
+    private static final Pattern PATH_CONSTANT = Pattern.compile("\\b(\\w+)\\s*(?:string\\s*)?:?=\\s*\"(/[^\"\\n]*)\"");
+
+    /** A constant with the value of another constant. */
+    private static final Pattern CONSTANT_ALIAS = Pattern.compile("^\\s*(?:const\\s+)?(\\w+)\\s*=\\s*(\\w+)\\s*$", Pattern.MULTILINE);
+
+    /** {@code r.Mount("/api/v1", apiv1.Routes())}. */
+    private static final Pattern MOUNT = Pattern.compile("\\.Mount\\(");
+    private static final Pattern MOUNTED_FUNCTION = Pattern.compile("^(?:(\\w+)\\.)?(\\w+)\\(.*", Pattern.DOTALL);
+
+    private static final String ANY_METHOD = "ANY";
+    private static final String DEFAULT_METHOD = "GET";
+    private static final Set<String> VERBS = Set.of("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS");
+
+    /** A Go file with what is known about its route groups. */
+    private record GoFile(Path path, String text, String componentId, RouteGroups groups) {
+    }
 
     @Override
     public String getId() {
@@ -216,14 +207,9 @@ public class GoHttpRouterScanner extends AbstractRegexScanner {
         try {
             String content = readFileContent(file);
 
-            // Check for framework imports
-            boolean hasFrameworkImport =
-                content.contains(GIN_IMPORT) ||
-                content.contains(ECHO_IMPORT) ||
-                content.contains(CHI_IMPORT) ||
-                content.contains(MUX_IMPORT) ||
-                content.contains(FIBER_IMPORT) ||
-                (content.contains(NET_HTTP_IMPORT) && content.contains("HandleFunc"));
+            boolean hasFrameworkImport = FRAMEWORK_IMPORTS.stream().anyMatch(content::contains)
+                || content.contains(NET_HTTP_IMPORT) && HANDLE_ROUTE.matcher(content).find()
+                || ROUTER_PARAMETER.matcher(content).find() && VERB_ROUTE.matcher(content).find();
 
             if (hasFrameworkImport) {
                 log.debug("Including file with HTTP framework imports: {}", file.getFileName());
@@ -250,28 +236,46 @@ public class GoHttpRouterScanner extends AbstractRegexScanner {
             return emptyResult();
         }
 
-        int parsedFiles = 0;
         int skippedFiles = 0;
-
+        List<GoFile> files = new ArrayList<>();
+        Map<String, String> constants = new HashMap<>();
+        Map<String, String> aliases = new HashMap<>();
         for (Path goFile : goFiles) {
-            // Pre-filter files before attempting to parse
-            if (!shouldScanFile(goFile)) {
-                skippedFiles++;
-                continue;
-            }
-
             try {
-                parseGoRoutes(goFile, apiEndpoints);
-                parsedFiles++;
-            } catch (Exception e) {
-                log.error("Failed to parse Go file: {}", goFile, e);
+                String content = readFileContent(goFile);
+                PATH_CONSTANT.matcher(content).results()
+                    .forEach(match -> constants.putIfAbsent(match.group(1), match.group(2)));
+                CONSTANT_ALIAS.matcher(content).results()
+                    .forEach(match -> aliases.putIfAbsent(match.group(1), match.group(2)));
+                // Pre-filter files before attempting to parse
+                if (!shouldScanFile(goFile)) {
+                    skippedFiles++;
+                    continue;
+                }
+                files.add(new GoFile(goFile, SourceText.withoutComments(content), extractComponentId(goFile, content),
+                    new RouteGroups()));
+            } catch (IOException e) {
+                log.error("Failed to read Go file: {}", goFile, e);
                 // Continue processing other files instead of failing completely
             }
         }
 
+        aliases.forEach((name, other) -> {
+            if (constants.containsKey(other)) {
+                constants.putIfAbsent(name, constants.get(other));
+            }
+        });
+        files.forEach(file -> readGroups(file, constants));
+        shareFields(files);
+        files.forEach(file -> addMounts(file, files, constants));
+        // A function that adds routes can call another one
+        addFunctionPrefixes(files, constants);
+        addFunctionPrefixes(files, constants);
+        files.forEach(file -> apiEndpoints.addAll(readRoutes(file, constants)));
+
         log.debug("Pre-filtered {} files (no HTTP framework imports)", skippedFiles);
         log.info("Found {} HTTP endpoints across {} Go files (parsed {}/{})",
-            apiEndpoints.size(), goFiles.size(), parsedFiles, goFiles.size());
+            apiEndpoints.size(), goFiles.size(), files.size(), goFiles.size());
 
         return buildSuccessResult(
             List.of(), // No components
@@ -285,32 +289,6 @@ public class GoHttpRouterScanner extends AbstractRegexScanner {
     }
 
     /**
-     * Parses a single Go file and extracts HTTP routes.
-     *
-     * @param goFile path to Go file
-     * @param apiEndpoints list to add discovered API endpoints
-     * @throws IOException if file cannot be read
-     */
-    private void parseGoRoutes(Path goFile, List<ApiEndpoint> apiEndpoints) throws IOException {
-        String content = readFileContent(goFile);
-        String componentId = extractComponentId(goFile, content);
-
-        // Track route group prefixes (variable name -> prefix)
-        Map<String, String> groupPrefixes = new HashMap<>();
-
-        // Extract route groups first
-        extractRouteGroups(content, groupPrefixes);
-
-        // Extract routes from each framework
-        extractGinRoutes(content, componentId, apiEndpoints, groupPrefixes);
-        extractEchoRoutes(content, componentId, apiEndpoints, groupPrefixes);
-        extractChiRoutes(content, componentId, apiEndpoints, groupPrefixes);
-        extractMuxRoutes(content, componentId, apiEndpoints, groupPrefixes);
-        extractFiberRoutes(content, componentId, apiEndpoints, groupPrefixes);
-        extractNetHttpRoutes(content, componentId, apiEndpoints);
-    }
-
-    /**
      * Extracts component ID from package name in Go file.
      *
      * @param goFile path to Go file
@@ -319,8 +297,7 @@ public class GoHttpRouterScanner extends AbstractRegexScanner {
      */
     private String extractComponentId(Path goFile, String content) {
         // Extract package name from Go file
-        Pattern packagePattern = Pattern.compile("^package\\s+(\\w+)", Pattern.MULTILINE);
-        Matcher matcher = packagePattern.matcher(content);
+        Matcher matcher = PACKAGE.matcher(content);
 
         if (matcher.find()) {
             return matcher.group(1);
@@ -330,259 +307,291 @@ public class GoHttpRouterScanner extends AbstractRegexScanner {
         return goFile.getParent().getFileName().toString();
     }
 
-    /**
-     * Extracts route group definitions and stores their prefixes.
-     *
-     * @param content file content
-     * @param groupPrefixes map to store group variable -> prefix mappings
-     */
-    private void extractRouteGroups(String content, Map<String, String> groupPrefixes) {
-        // Extract standard group assignments: v1 := r.Group("/api/v1")
-        Matcher groupMatcher = GROUP_ASSIGNMENT.matcher(content);
-        while (groupMatcher.find()) {
-            String groupVar = groupMatcher.group(1);
-            String parentVar = groupMatcher.group(2);
-            String prefix = groupMatcher.group(3);
-
-            // If parent has a prefix, concatenate them
-            String parentPrefix = groupPrefixes.getOrDefault(parentVar, "");
-            String fullPrefix = combinePaths(parentPrefix, prefix);
-
-            groupPrefixes.put(groupVar, fullPrefix);
-            log.debug("Found route group: {} with prefix {}", groupVar, fullPrefix);
+    private static void readGroups(GoFile file, Map<String, String> constants) {
+        String text = file.text();
+        Matcher assignment = ASSIGNMENT.matcher(text);
+        while (assignment.find()) {
+            String call = text.substring(assignment.end(), Math.min(text.length(), assignment.end() + 400));
+            Optional<String> path = Optional.empty();
+            Matcher subrouter = SUBROUTER.matcher(call);
+            if (GROUP_CALL.matcher(call).find()) {
+                path = firstArgument(text, text.indexOf('(', assignment.end()), constants);
+            } else if (subrouter.find()) {
+                Matcher prefix = PATH_PREFIX.matcher(subrouter.group());
+                path = prefix.find()
+                    ? firstArgument(text, assignment.end() + prefix.end() - 1, constants) : Optional.of("");
+            }
+            String variable = assignment.group(1);
+            // A field also has this path in other functions
+            int end = variable.contains(".") ? text.length() : SourceText.blockEnd(text, assignment.end());
+            path.ifPresent(value -> file.groups().add(
+                variable, assignment.group(2), value, assignment.start(), assignment.start() + 1, end));
         }
 
-        // Extract Chi-style Route groups: r.Route("/api", func(r chi.Router) { ... })
-        Matcher chiRouteMatcher = CHI_ROUTE_GROUP.matcher(content);
-        while (chiRouteMatcher.find()) {
-            String routerVar = chiRouteMatcher.group(1);
-            String prefix = chiRouteMatcher.group(2);
-
-            // Store the prefix for this router (Chi reuses variable names in nested scopes)
-            groupPrefixes.put(routerVar + "_route", prefix);
-            log.debug("Found Chi route group with prefix {}", prefix);
-        }
-    }
-
-    /**
-     * Extracts Gin framework routes.
-     */
-    private void extractGinRoutes(String content, String componentId, List<ApiEndpoint> apiEndpoints,
-                                   Map<String, String> groupPrefixes) {
-        if (!content.contains(GIN_IMPORT)) {
-            return;
-        }
-
-        Matcher matcher = GIN_ROUTE.matcher(content);
-        while (matcher.find()) {
-            String routerVar = matcher.group(1);
-            String method = matcher.group(2);
-            String path = matcher.group(3);
-            String handler = matcher.group(4);
-
-            // Apply group prefix if router is a group
-            String prefix = groupPrefixes.getOrDefault(routerVar, "");
-            String fullPath = combinePaths(prefix, path);
-
-            ApiEndpoint endpoint = new ApiEndpoint(
-                componentId,
-                ApiType.REST,
-                fullPath,
-                method,
-                handler,
-                null, // requestSchema
-                null, // responseSchema
-                null  // authentication
-            );
-            apiEndpoints.add(endpoint);
-            log.debug("Found Gin route: {} {} -> {}", method, fullPath, handler);
+        Matcher block = BLOCK_GROUP.matcher(text);
+        while (block.find()) {
+            List<String> arguments = SourceText.arguments(text, block.end() - 1);
+            int close = SourceText.closing(text, block.end() - 1);
+            Matcher function = BLOCK_FUNCTION.matcher(text);
+            Optional<SourceText.Receiver> receiver = SourceText.receiver(text, block.start());
+            boolean onlyFunction = arguments.size() == 1 && arguments.getFirst().startsWith("func");
+            if (receiver.isEmpty() || arguments.stream().noneMatch(argument -> argument.startsWith("func"))
+                || !function.region(block.end(), close).find()) {
+                continue;
+            }
+            String variable = function.group(1).isEmpty() ? receiver.get().name() : function.group(1);
+            String path = onlyFunction ? "" : value(arguments.getFirst(), constants).orElse("");
+            file.groups().add(variable, receiver.get().name(), path, block.start(), function.end(), close);
         }
     }
 
-    /**
-     * Extracts Echo framework routes.
-     */
-    private void extractEchoRoutes(String content, String componentId, List<ApiEndpoint> apiEndpoints,
-                                    Map<String, String> groupPrefixes) {
-        if (!content.contains(ECHO_IMPORT)) {
-            return;
+    /** Fields such as {@code api.routes.users} get their path in one file and their routes in others. */
+    private static void shareFields(List<GoFile> files) {
+        Map<Path, Map<String, String>> fields = new HashMap<>();
+        for (GoFile file : files) {
+            Matcher assignment = ASSIGNMENT.matcher(file.text());
+            while (assignment.find()) {
+                String path = file.groups().prefix(assignment.group(1), file.text().length() - 1);
+                if (assignment.group(1).contains(".") && !path.isEmpty()) {
+                    fields.computeIfAbsent(file.path().getParent(), key -> new HashMap<>())
+                        .putIfAbsent(assignment.group(1), path);
+                }
+            }
         }
+        files.forEach(file -> fields.getOrDefault(file.path().getParent(), Map.of())
+            .forEach((field, path) -> file.groups().add(field, null, path, 0, 0, file.text().length())));
+    }
 
-        Matcher matcher = ECHO_ROUTE.matcher(content);
-        while (matcher.find()) {
-            String routerVar = matcher.group(1);
-            String method = matcher.group(2);
-            String path = matcher.group(3);
-            String handler = matcher.group(4);
+    /** Finds the path of routers that another function creates, for example {@code r.Mount("/admin", adminRouter())}. */
+    private static void addMounts(GoFile file, List<GoFile> files, Map<String, String> constants) {
+        findCalls(file, MOUNT, (call, receiver, arguments) -> {
+            Optional<String> path = value(arguments.getFirst(), constants);
+            Matcher mounted = MOUNTED_FUNCTION.matcher(arguments.getLast());
+            if (path.isEmpty() || !mounted.matches()) {
+                return;
+            }
+            String prefix = RouteGroups.join(file.groups().prefix(receiver.name(), call.start()), path.get());
+            Path directory = mounted.group(1) == null ? file.path().getParent() : importedDirectory(file, mounted.group(1));
+            for (GoFile other : files) {
+                Matcher function = FUNCTION.matcher(other.text());
+                while (other.path().getParent().endsWith(directory) && function.find()) {
+                    int close = SourceText.closing(other.text(), function.start(2));
+                    int body = close < 0 ? -1 : other.text().indexOf('{', close);
+                    if (function.group(1).equals(mounted.group(2)) && body >= 0) {
+                        other.groups().add(RouteGroups.ANY, null, prefix, body, body,
+                            SourceText.blockEnd(other.text(), body + 1));
+                    }
+                }
+            }
+        });
+    }
 
-            String prefix = groupPrefixes.getOrDefault(routerVar, "");
-            String fullPath = combinePaths(prefix, path);
+    /** Returns the last two directories of an imported package. */
+    private static Path importedDirectory(GoFile file, String name) {
+        Matcher matcher = Pattern.compile("(?:\\b" + name + "\\s+\"([^\"]+)\"|\"([^\"]*/" + name + ")\")").matcher(file.text());
+        Path path = Path.of(!matcher.find() ? name : matcher.group(1) != null ? matcher.group(1) : matcher.group(2));
+        return path.getNameCount() > 2 ? path.subpath(path.getNameCount() - 2, path.getNameCount()) : path.getFileName();
+    }
 
-            ApiEndpoint endpoint = new ApiEndpoint(
-                componentId,
-                ApiType.REST,
-                fullPath,
-                method,
-                handler,
-                null,
-                null,
-                null
-            );
-            apiEndpoints.add(endpoint);
-            log.debug("Found Echo route: {} {} -> {}", method, fullPath, handler);
+    /** Finds the path of routers that are passed to a function, for example {@code addUserRoutes(v1)}. */
+    private static void addFunctionPrefixes(List<GoFile> files, Map<String, String> constants) {
+        Map<String, Map<Integer, String>> prefixes = new HashMap<>();
+        for (GoFile file : files) {
+            Matcher call = CALL.matcher(file.text());
+            while (call.find()) {
+                if (VERBS.contains(call.group(1).toUpperCase(Locale.ROOT)) || call.group(1).equals("func")) {
+                    continue;
+                }
+                List<String> arguments = SourceText.arguments(file.text(), call.end() - 1);
+                for (int i = 0; i < arguments.size(); i++) {
+                    String prefix = routerPath(file, arguments.get(i), call.start(), constants);
+                    if (!prefix.isEmpty()) {
+                        prefixes.computeIfAbsent(call.group(1), key -> new HashMap<>()).putIfAbsent(i, prefix);
+                    }
+                }
+            }
+        }
+        for (GoFile file : files) {
+            Matcher function = FUNCTION.matcher(file.text());
+            while (function.find()) {
+                Map<Integer, String> known = prefixes.getOrDefault(function.group(1), Map.of());
+                int close = known.isEmpty() ? -1 : SourceText.closing(file.text(), function.start(2));
+                int body = close < 0 ? -1 : file.text().indexOf('{', close);
+                if (body < 0) {
+                    continue;
+                }
+                List<String> parameters = SourceText.arguments(file.text(), function.start(2));
+                int end = SourceText.blockEnd(file.text(), body + 1);
+                known.forEach((index, prefix) -> {
+                    Matcher parameter = ROUTER_PARAMETER.matcher(index < parameters.size() ? parameters.get(index) : "");
+                    if (parameter.matches()) {
+                        file.groups().add(parameter.group(1), null, prefix, body, body, end);
+                    }
+                });
+            }
         }
     }
 
-    /**
-     * Extracts Chi framework routes.
-     */
-    private void extractChiRoutes(String content, String componentId, List<ApiEndpoint> apiEndpoints,
-                                   Map<String, String> groupPrefixes) {
-        if (!content.contains(CHI_IMPORT)) {
-            return;
+    /** Returns the path of an argument such as {@code v1} or {@code router.Group("/v1")}; empty text if it has none. */
+    private static String routerPath(GoFile file, String argument, int position, Map<String, String> constants) {
+        int dot = argument.indexOf(".Group(");
+        if (dot < 0) {
+            return file.groups().prefix(argument, position);
         }
+        String path = firstArgument(argument, dot + ".Group".length(), constants).orElse("");
+        return RouteGroups.join(file.groups().prefix(argument.substring(0, dot), position), path);
+    }
 
-        Matcher matcher = CHI_ROUTE.matcher(content);
-        while (matcher.find()) {
-            String routerVar = matcher.group(1);
-            String method = matcher.group(2).toUpperCase(); // Chi uses capitalized methods
-            String path = matcher.group(3);
-            String handler = matcher.group(4);
+    private static List<ApiEndpoint> readRoutes(GoFile file, Map<String, String> constants) {
+        List<ApiEndpoint> endpoints = new ArrayList<>();
+        boolean usesFramework = FRAMEWORK_IMPORTS.stream().anyMatch(file.text()::contains);
 
-            // Check both direct prefix and Chi route group prefix
-            String prefix = groupPrefixes.getOrDefault(routerVar,
-                groupPrefixes.getOrDefault(routerVar + "_route", ""));
-            String fullPath = combinePaths(prefix, path);
+        findCalls(file, VERB_ROUTE, (call, receiver, arguments) -> {
+            String path = value(arguments.getFirst(), constants).orElse(null);
+            boolean upperCase = VERBS.contains(call.group(1));
+            // Other types also have a method Get with two arguments, but their first argument isn't a path
+            if (arguments.size() > 1 && path != null && (upperCase || path.isEmpty() || path.startsWith("/"))
+                && (usesFramework || isRouter(file, receiver))) {
+                String method = call.group(1).toUpperCase(Locale.ROOT);
+                endpoints.add(endpoint(file, receiver, call.start(), path,
+                    VERBS.contains(method) ? method : ANY_METHOD, handler(file, arguments)));
+            }
+        });
+        findCalls(file, HANDLE_ROUTE, (call, receiver, arguments) -> {
+            List<String> methods = methods(arguments.getFirst());
+            boolean methodFirst = !methods.isEmpty() && arguments.size() > 2;
+            String path = value(arguments.get(methodFirst ? 1 : 0), constants).orElse(null);
+            if (path == null || arguments.size() < 2) {
+                return;
+            }
+            Matcher withMethod = METHOD_AND_PATH.matcher(path);
+            if (withMethod.matches()) {
+                methods = List.of(withMethod.group(1));
+                path = withMethod.group(2);
+            } else if (!methodFirst) {
+                methods = chainedMethods(file.text(), call.end() - 1);
+            }
+            if (path.startsWith("/") || path.isEmpty() && !methods.isEmpty()) {
+                for (String method : methods.isEmpty() ? List.of(DEFAULT_METHOD) : methods) {
+                    endpoints.add(endpoint(file, receiver, call.start(), path, method, handler(file, arguments)));
+                }
+            }
+        });
+        findCalls(file, METHOD_ROUTE, (call, receiver, arguments) -> {
+            String path = arguments.size() < 3 ? null : value(arguments.get(1), constants).orElse(null);
+            if (path != null && (path.isEmpty() || path.startsWith("/"))) {
+                methods(arguments.getFirst()).forEach(method -> endpoints.add(
+                    endpoint(file, receiver, call.start(), path, method, handler(file, arguments))));
+            }
+        });
+        findCalls(file, COMBO_ROUTE, (call, receiver, arguments) -> {
+            String path = value(arguments.getFirst(), constants).orElse(null);
+            if (path == null) {
+                return;
+            }
+            Matcher chained = CHAINED_CALL.matcher(file.text());
+            int position = SourceText.closing(file.text(), call.end() - 1) + 1;
+            while (chained.region(position, file.text().length()).lookingAt()) {
+                String method = chained.group(1).toUpperCase(Locale.ROOT);
+                if (VERBS.contains(method)) {
+                    endpoints.add(endpoint(file, receiver, call.start(), path, method,
+                        handler(file, SourceText.arguments(file.text(), chained.end() - 1))));
+                }
+                int close = SourceText.closing(file.text(), chained.end() - 1);
+                if (close < 0) {
+                    break;
+                }
+                position = close + 1;
+            }
+        });
+        return endpoints.stream().distinct().toList();
+    }
 
-            ApiEndpoint endpoint = new ApiEndpoint(
-                componentId,
-                ApiType.REST,
-                fullPath,
-                method,
-                handler,
-                null,
-                null,
-                null
-            );
-            apiEndpoints.add(endpoint);
-            log.debug("Found Chi route: {} {} -> {}", method, fullPath, handler);
+    /** Handles one call that can be a route. */
+    private interface RouteCall {
+        void accept(Matcher call, SourceText.Receiver receiver, List<String> arguments);
+    }
+
+    private static void findCalls(GoFile file, Pattern pattern, RouteCall route) {
+        Matcher call = pattern.matcher(file.text());
+        while (call.find()) {
+            List<String> arguments = SourceText.arguments(file.text(), call.end() - 1);
+            Optional<SourceText.Receiver> receiver = SourceText.receiver(file.text(), call.start());
+            if (!arguments.isEmpty() && receiver.isPresent()) {
+                route.accept(call, receiver.get(), arguments);
+            }
         }
     }
 
-    /**
-     * Extracts Gorilla Mux framework routes.
-     */
-    private void extractMuxRoutes(String content, String componentId, List<ApiEndpoint> apiEndpoints,
-                                   Map<String, String> groupPrefixes) {
-        if (!content.contains(MUX_IMPORT)) {
-            return;
-        }
-
-        Matcher matcher = MUX_ROUTE.matcher(content);
-        while (matcher.find()) {
-            String routerVar = matcher.group(1);
-            String path = matcher.group(2);
-            String handler = matcher.group(3);
-            String method = matcher.group(4);
-
-            String prefix = groupPrefixes.getOrDefault(routerVar, "");
-            String fullPath = combinePaths(prefix, path);
-
-            ApiEndpoint endpoint = new ApiEndpoint(
-                componentId,
-                ApiType.REST,
-                fullPath,
-                method,
-                handler,
-                null,
-                null,
-                null
-            );
-            apiEndpoints.add(endpoint);
-            log.debug("Found Mux route: {} {} -> {}", method, fullPath, handler);
-        }
+    private static boolean isRouter(GoFile file, SourceText.Receiver receiver) {
+        return Pattern.compile("\\b" + Pattern.quote(receiver.name()) + "\\s+" + ROUTER_TYPE + "\\b").matcher(file.text()).find();
     }
 
-    /**
-     * Extracts Fiber framework routes.
-     */
-    private void extractFiberRoutes(String content, String componentId, List<ApiEndpoint> apiEndpoints,
-                                     Map<String, String> groupPrefixes) {
-        if (!content.contains(FIBER_IMPORT)) {
-            return;
-        }
-
-        Matcher matcher = FIBER_ROUTE.matcher(content);
-        while (matcher.find()) {
-            String appVar = matcher.group(1);
-            String method = matcher.group(2).toUpperCase();
-            String path = matcher.group(3);
-            String handler = matcher.group(4);
-
-            String prefix = groupPrefixes.getOrDefault(appVar, "");
-            String fullPath = combinePaths(prefix, path);
-
-            ApiEndpoint endpoint = new ApiEndpoint(
-                componentId,
-                ApiType.REST,
-                fullPath,
-                method,
-                handler,
-                null,
-                null,
-                null
-            );
-            apiEndpoints.add(endpoint);
-            log.debug("Found Fiber route: {} {} -> {}", method, fullPath, handler);
-        }
+    private static ApiEndpoint endpoint(
+        GoFile file, SourceText.Receiver receiver, int position, String path, String method, String handler
+    ) {
+        String fullPath = RouteGroups.join(file.groups().prefix(receiver.name(), position), path);
+        return new ApiEndpoint(file.componentId(), ApiType.REST, fullPath.isEmpty() ? "/" : fullPath, method, handler,
+            null, null, null);
     }
 
-    /**
-     * Extracts net/http standard library routes.
-     */
-    private void extractNetHttpRoutes(String content, String componentId, List<ApiEndpoint> apiEndpoints) {
-        if (!content.contains(NET_HTTP_IMPORT) || !content.contains("HandleFunc")) {
-            return;
+    /** Returns the methods of {@code .Methods("GET", http.MethodHead)} after a route. */
+    private static List<String> chainedMethods(String text, int open) {
+        Matcher chained = CHAINED_CALL.matcher(text);
+        int close = SourceText.closing(text, open);
+        while (close >= 0 && chained.region(close + 1, text.length()).lookingAt()) {
+            if (chained.group(1).equals("Methods")) {
+                return SourceText.arguments(text, chained.end() - 1).stream().flatMap(a -> methods(a).stream()).toList();
+            }
+            close = SourceText.closing(text, chained.end() - 1);
         }
-
-        Matcher matcher = NET_HTTP_ROUTE.matcher(content);
-        while (matcher.find()) {
-            String path = matcher.group(1);
-            String handler = matcher.group(2);
-
-            ApiEndpoint endpoint = new ApiEndpoint(
-                componentId,
-                ApiType.REST,
-                path,
-                "GET", // net/http doesn't specify method in route registration
-                handler,
-                null,
-                null,
-                null
-            );
-            apiEndpoints.add(endpoint);
-            log.debug("Found net/http route: {} -> {}", path, handler);
-        }
+        return List.of();
     }
 
-    /**
-     * Combines base path and method path into full path.
-     *
-     * @param basePath base path (e.g., from route group)
-     * @param methodPath method path
-     * @return combined path
-     */
-    private String combinePaths(String basePath, String methodPath) {
-        if (basePath == null || basePath.isEmpty()) {
-            return methodPath.startsWith("/") ? methodPath : "/" + methodPath;
+    private static List<String> methods(String expression) {
+        Matcher matcher = HTTP_METHOD.matcher(expression.trim());
+        if (!matcher.matches()) {
+            return List.of();
         }
-        if (methodPath == null || methodPath.isEmpty()) {
-            return basePath;
+        String names = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+        return Arrays.stream(names.toUpperCase(Locale.ROOT).split("\\s*,\\s*")).filter(VERBS::contains).toList();
+    }
+
+    /** Returns the function that handles a route, without the functions around it that for example check a session. */
+    private static String handler(GoFile file, List<String> arguments) {
+        boolean handlerFirst = file.text().contains(ECHO_IMPORT) && arguments.size() > 1;
+        String handler = arguments.isEmpty() ? "" : handlerFirst ? arguments.get(1) : arguments.getLast();
+        Matcher wrapper = WRAPPED_HANDLER.matcher(handler);
+        while (!handler.startsWith("func") && wrapper.find()) {
+            List<String> inner = SourceText.arguments(handler, wrapper.end());
+            if (inner.isEmpty() || SourceText.literal(inner.getFirst()).isPresent()) {
+                return wrapper.group();
+            }
+            handler = inner.getFirst();
+            wrapper = WRAPPED_HANDLER.matcher(handler);
         }
+        return handler.startsWith("func") ? "func" : handler.lines().findFirst().orElse("");
+    }
 
-        String cleanBase = basePath.endsWith("/") ? basePath.substring(0, basePath.length() - 1) : basePath;
-        String cleanMethod = methodPath.startsWith("/") ? methodPath : "/" + methodPath;
+    private static Optional<String> firstArgument(String text, int open, Map<String, String> constants) {
+        return SourceText.arguments(text, open).stream().findFirst().flatMap(path -> value(path, constants));
+    }
 
-        return cleanBase + cleanMethod;
+    /** Returns the text of an expression such as {@code apiPath + "/users"}; empty if a part is unknown. */
+    private static Optional<String> value(String expression, Map<String, String> constants) {
+        Optional<String> literal = SourceText.literal(expression);
+        if (literal.isPresent() || !expression.matches("[\\w.\"/{}:+\\s-]+")) {
+            return literal;
+        }
+        StringBuilder value = new StringBuilder();
+        for (String part : expression.split("\\+")) {
+            String name = part.trim().substring(part.trim().lastIndexOf('.') + 1);
+            Optional<String> text = SourceText.literal(part).or(() -> Optional.ofNullable(constants.get(name)));
+            if (text.isEmpty()) {
+                return Optional.empty();
+            }
+            value.append(text.get());
+        }
+        return Optional.of(value.toString());
     }
 }

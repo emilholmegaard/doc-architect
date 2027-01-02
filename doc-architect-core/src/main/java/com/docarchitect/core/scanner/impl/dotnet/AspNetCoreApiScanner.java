@@ -11,6 +11,8 @@ import com.docarchitect.core.scanner.ast.AstParserFactory;
 import com.docarchitect.core.scanner.ast.DotNetAst;
 import com.docarchitect.core.scanner.base.AbstractAstScanner;
 import com.docarchitect.core.scanner.base.FallbackParsingStrategy;
+import com.docarchitect.core.scanner.base.RouteGroups;
+import com.docarchitect.core.scanner.base.SourceText;
 import com.docarchitect.core.util.Technologies;
 
 import java.io.IOException;
@@ -221,11 +223,18 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
 
     /**
      * Regex to match Minimal API patterns: app.MapGet("/api/products", ...).
-     * Captures: (1) HTTP method (Get, Post, etc.), (2) route template.
+     * Captures: (1) HTTP method (Get, Post, etc.).
      */
-    private static final Pattern MINIMAL_API_PATTERN = Pattern.compile(
-        "(?:app|group|routes|builder)\\.Map(Get|Post|Put|Delete|Patch)\\s*\\(\\s*\"([^\"]+)\""
-    );
+    private static final Pattern MINIMAL_API_PATTERN = Pattern.compile("\\.Map(Get|Post|Put|Delete|Patch)\\s*\\(");
+
+    /** Route group in a variable: {@code var orders = app.MapGroup("api/orders")}. */
+    private static final Pattern GROUP_VARIABLE = Pattern.compile("(?<![\\w.])(\\w+)\\s*=\\s*(\\w+)((?:\\s*\\.[^;]*)?);");
+    private static final Pattern MAP_GROUP = Pattern.compile("\\.MapGroup\\s*\\(");
+
+    /** Method that adds endpoints: {@code static RouteGroupBuilder MapOrders(this RouteGroupBuilder group)}. */
+    private static final Pattern ROUTE_METHOD =
+        Pattern.compile("\\bstatic\\s+[\\w.<>?]+\\s+(\\w+)(?:<\\w+>)?\\s*\\(\\s*(?:this\\s+)?\\w*(?:Builder|Application)\\s+(\\w+)");
+    private static final Pattern EXTENSION_CALL = Pattern.compile("\\.(Map\\w+|\\w*(?:Api|Endpoints|Routes)\\w*)\\s*\\(");
 
     /**
      * Regex to match Razor Pages OnXxx handler methods: OnGet(), OnPostAsync().
@@ -407,6 +416,7 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
             return emptyResult();
         }
 
+        Map<String, String> groupPaths = findGroupPaths(csFiles);
         int skippedFiles = 0;
         for (Path csFile : csFiles) {
             // Pre-filter files before attempting to parse
@@ -420,8 +430,12 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
             // Use three-tier parsing with fallback
             FileParseResult<ApiEndpoint> result = parseWithFallback(
                 csFile,
-                classes -> extractEndpointsFromAST(classes, csFile),
-                createFallbackStrategy(),
+                classes -> {
+                    List<ApiEndpoint> endpoints = extractEndpointsFromAST(classes, csFile);
+                    extractMinimalApiEndpoints(readQuietly(csFile), csFile, groupPaths, endpoints);
+                    return endpoints;
+                },
+                createFallbackStrategy(groupPaths),
                 statsBuilder
             );
 
@@ -489,12 +503,12 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
      *
      * @return fallback parsing strategy
      */
-    private FallbackParsingStrategy<ApiEndpoint> createFallbackStrategy() {
+    private FallbackParsingStrategy<ApiEndpoint> createFallbackStrategy(Map<String, String> groupPaths) {
         return (file, content) -> {
             List<ApiEndpoint> endpoints = new ArrayList<>();
 
             // Pattern 3: Minimal APIs (works without AST)
-            extractMinimalApiEndpoints(content, file, endpoints);
+            extractMinimalApiEndpoints(content, file, groupPaths, endpoints);
 
             // Pattern 1 & 2: Try regex-based extraction for MVC/Razor if AST failed
             // This provides basic coverage when AST parsing fails
@@ -517,7 +531,7 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
 
         // Pattern 3: Minimal APIs (check first, doesn't require AST parsing)
         // Must be done before AST parsing because Minimal API files may not have proper class structures
-        extractMinimalApiEndpoints(content, file, apiEndpoints);
+        extractMinimalApiEndpoints(content, file, Map.of(), apiEndpoints);
 
         // Try to parse with AST for MVC Controllers and Razor Pages
         try {
@@ -783,19 +797,32 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
      * app.MapPost("/api/products", (Product p) => { });
      * }</pre>
      *
-     * @param content file content
+     * @param source file content
      * @param file source file path
+     * @param groupPaths paths of the route groups that methods in other files are called on, by method name
      * @param apiEndpoints list to add discovered endpoints to
      */
-    private void extractMinimalApiEndpoints(String content, Path file, List<ApiEndpoint> apiEndpoints) {
+    private void extractMinimalApiEndpoints(
+        String source, Path file, Map<String, String> groupPaths, List<ApiEndpoint> apiEndpoints
+    ) {
+        String content = SourceText.withoutComments(source);
+        RouteGroups groups = readGroups(content, groupPaths);
         Matcher matcher = MINIMAL_API_PATTERN.matcher(content);
 
         while (matcher.find()) {
+            Optional<SourceText.Receiver> receiver = SourceText.receiver(content, matcher.start());
+            List<String> arguments = SourceText.arguments(content, matcher.end() - 1);
+            Optional<String> route = arguments.stream().findFirst().flatMap(SourceText::literal);
+            if (receiver.isEmpty() || route.isEmpty()) {
+                continue;
+            }
             String httpMethod = matcher.group(1).toUpperCase(); // Get, Post, etc.
-            String routeTemplate = matcher.group(2); // "/api/products"
-
-            // Normalize path
-            String fullPath = routeTemplate.startsWith(PATH_SEPARATOR) ? routeTemplate : PATH_SEPARATOR + routeTemplate;
+            String fullPath = groupPath(groups, receiver.get(), matcher.start());
+            // In a group, "/" is the group itself
+            fullPath = RouteGroups.join(fullPath, route.get().equals(PATH_SEPARATOR) && !fullPath.isEmpty() ? "" : route.get());
+            if (!fullPath.startsWith(PATH_SEPARATOR)) {
+                fullPath = PATH_SEPARATOR + fullPath;
+            }
 
             // Extract parameters from lambda (simplified - just detect presence)
             String requestSchema = extractMinimalApiParameters(content, matcher.end());
@@ -811,8 +838,77 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
                 null
             );
 
-            apiEndpoints.add(endpoint);
+            // Versions of an API have the same path
+            if (!apiEndpoints.contains(endpoint)) {
+                apiEndpoints.add(endpoint);
+            }
             log.debug("Found Minimal API endpoint: {} {} in {}", httpMethod, fullPath, file.getFileName());
+        }
+    }
+
+    private static RouteGroups readGroups(String content, Map<String, String> groupPaths) {
+        RouteGroups groups = new RouteGroups();
+        Matcher method = ROUTE_METHOD.matcher(content);
+        while (method.find()) {
+            String path = groupPaths.get(method.group(1));
+            int body = content.indexOf('{', method.end());
+            if (path != null && body >= 0) {
+                groups.add(method.group(2), null, path, body, body, SourceText.blockEnd(content, body + 1));
+            }
+        }
+        Matcher variable = GROUP_VARIABLE.matcher(content);
+        int position = 0;
+        while (variable.find(position)) {
+            // The statement can contain blocks with other groups
+            position = variable.end(2);
+            groups.add(variable.group(1), variable.group(2), groupPath(variable.group(3)), variable.start(),
+                variable.start() + 1, SourceText.blockEnd(content, variable.end(2)));
+        }
+        return groups;
+    }
+
+    /** Finds the paths of groups that are passed to methods, for example {@code orders.MapOrdersApi()}. */
+    private Map<String, String> findGroupPaths(List<Path> files) {
+        Map<String, String> paths = new HashMap<>();
+        for (Path file : files) {
+            String source = readQuietly(file);
+            if (!source.contains(".MapGroup")) {
+                continue;
+            }
+            String content = SourceText.withoutComments(source);
+            RouteGroups groups = readGroups(content, Map.of());
+            Matcher call = EXTENSION_CALL.matcher(content);
+            while (call.find()) {
+                SourceText.receiver(content, call.start())
+                    .map(receiver -> groupPath(groups, receiver, call.start()))
+                    .filter(path -> !path.isEmpty())
+                    .ifPresent(path -> paths.putIfAbsent(call.group(1), path));
+            }
+        }
+        return paths;
+    }
+
+    private static String groupPath(RouteGroups groups, SourceText.Receiver receiver, int position) {
+        return RouteGroups.join(groups.prefix(receiver.name(), position), groupPath(receiver.calls()));
+    }
+
+    /** Returns the path of calls such as {@code .MapGroup("/api").MapGroup("/orders").RequireAuthorization()}. */
+    private static String groupPath(String calls) {
+        String path = "";
+        Matcher group = MAP_GROUP.matcher(calls);
+        while (group.find()) {
+            path = RouteGroups.join(path, SourceText.arguments(calls, group.end() - 1).stream().findFirst()
+                .flatMap(SourceText::literal).orElse(""));
+        }
+        return path;
+    }
+
+    private String readQuietly(Path file) {
+        try {
+            return readFileContent(file);
+        } catch (IOException e) {
+            log.debug("Failed to read file: {}", file);
+            return "";
         }
     }
 

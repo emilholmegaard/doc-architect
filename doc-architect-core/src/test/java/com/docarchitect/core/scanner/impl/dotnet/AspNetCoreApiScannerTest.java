@@ -500,7 +500,7 @@ app.Run();
         assertThat(result.apiEndpoints()).hasSize(2);
         assertThat(result.apiEndpoints())
             .extracting(ApiEndpoint::path)
-            .containsExactlyInAnyOrder("/products", "/products");
+            .containsExactly("/api/v1/products", "/api/v1/products");
     }
 
     // ========== Razor Pages Tests ==========
@@ -691,5 +691,36 @@ public class IndexModel : PageModel
         assertThat(result.apiEndpoints())
             .filteredOn(e -> e.path().equals("/"))
             .hasSize(1);
+    }
+
+    @Test
+    void scan_withRouteGroups_findsFullPathsForAnyVariableName() throws IOException {
+        createFile("Apis/OrdersApi.cs", """
+            public static class OrdersApi
+            {
+                public static RouteGroupBuilder MapOrdersApiV1(this IEndpointRouteBuilder app)
+                {
+                    var api = app.MapGroup("api/orders").HasApiVersion(1.0);
+                    api.MapGet("/", GetOrders);
+                    api.MapPut("/cancel", CancelOrder);
+                    // api.MapGet("/old", Old);
+                    return api;
+                }
+                public static void MapTodos(this RouteGroupBuilder todos)
+                {
+                    todos.MapPost("{id:int}", Create);
+                }
+            }
+            """);
+        createFile("Program.cs", """
+            var app = builder.Build();
+            app.MapGroup("/v2").MapGroup("/todos").MapTodos();
+            app.MapGroup("/health").MapGet("/live", () => "ok");
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints())
+            .extracting(endpoint -> endpoint.method() + " " + endpoint.path())
+            .containsExactlyInAnyOrder("GET /api/orders", "PUT /api/orders/cancel", "POST /v2/todos/{id:int}",
+                "GET /health/live");
     }
 }
