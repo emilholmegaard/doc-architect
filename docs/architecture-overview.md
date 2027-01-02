@@ -93,7 +93,7 @@ Plugin architecture using Java ServiceLoader for extensibility:
 
 #### Deployment Scanners
 
-- Docker Compose, Dockerfiles, .NET Aspire
+- Docker Compose, Dockerfiles, Kubernetes, .NET Aspire
 - Services and apps in Java, Kotlin, Python, .NET, Go, JavaScript, PHP and Ruby
 
 #### Structure Scanners
@@ -139,13 +139,13 @@ docs/architecture/
 | `overview/container-diagram.md` | Services, apps, databases, caches and message brokers, and how they use each other |
 | `components/component-diagram.md` | The classes of each service, and the modules of the project that it uses |
 
-Docker Compose files and .NET Aspire hosts say best what runs. Without them, DocArchitect uses the frameworks and libraries in the code:
+Docker Compose files, Kubernetes manifests and .NET Aspire hosts say best what runs. Without them, DocArchitect uses the frameworks and libraries in the code:
 a Spring Boot service with a PostgreSQL driver has a PostgreSQL database. Services are connected by what all languages have in
 common: host names and ports in configuration, HTTP clients in code, and topics of messages.
 
 Limits:
 
-- Kubernetes manifests, Helm charts and Terraform aren't read.
+- Helm templates and Terraform aren't read. See [Kubernetes](scanners.md#kubernetes) for what is read there.
 - Addresses that are only known at run time can't be found.
 - Without a deployment file, each service with a database driver gets its own database, also if they share one.
 

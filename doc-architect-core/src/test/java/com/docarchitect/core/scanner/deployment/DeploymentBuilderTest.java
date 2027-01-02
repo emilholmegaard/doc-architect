@@ -189,6 +189,54 @@ class DeploymentBuilderTest extends ScannerTestBase {
     }
 
     @Test
+    void build_withComposeAndKubernetes_mergesDifferentNames() throws IOException {
+        createFiles(Map.of(
+            "docker-compose.yml", """
+                services:
+                  orders: {build: ./orders, environment: {DB: "jdbc:postgresql://db:5432/orders"}}
+                  web: {image: "shop/web"}
+                  db: {image: "postgres:17"}
+                """,
+            "k8s/orders.yaml", """
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata: {name: orders-api}
+                spec: {template: {metadata: {labels: {app: orders}}, spec: {containers: [{image: shop/orders, env: [
+                  {name: DB, value: 'jdbc:postgresql://postgres:5432/orders'}]}]}}}
+                ---
+                apiVersion: v1
+                kind: Service
+                metadata: {name: orders-svc}
+                spec: {type: LoadBalancer, selector: {app: orders}}
+                ---
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata: {name: web}
+                spec: {template: {spec: {containers: [{image: shop/web, env: [{name: API, value: 'http://orders-svc'}]}]}}}
+                ---
+                apiVersion: apps/v1
+                kind: StatefulSet
+                metadata: {name: postgres}
+                spec: {template: {metadata: {labels: {app: postgres}}, spec: {containers: [{image: 'postgres:17'}]}}}
+                ---
+                apiVersion: v1
+                kind: Service
+                metadata: {name: postgres}
+                spec: {selector: {app: postgres}}
+                """,
+            "orders/pom.xml", pom("orders", "org.postgresql:postgresql"),
+            "orders/src/main/java/shop/App.java", SPRING_APP));
+
+        Deployment deployment = deployment();
+
+        assertThat(containers(deployment))
+            .containsExactly("db: DATABASE PostgreSQL", "orders: SERVICE Spring Boot", "web: SERVICE web");
+        assertThat(connections(deployment)).containsExactly("orders USES db", "web CALLS orders");
+        assertThat(deployment.containers()).filteredOn(container -> container.metadata().containsKey(Deployment.ENTRY_POINT))
+            .extracting(Component::name).containsExactly("orders");
+    }
+
+    @Test
     void build_withOnlyALibrary_returnsOneContainer() throws IOException {
         createFiles(Map.of("pom.xml", pom("library"), "src/main/java/shop/Util.java", "package shop; public class Util {}"));
 

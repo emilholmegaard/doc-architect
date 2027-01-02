@@ -23,6 +23,9 @@ public record DeploymentFacts(List<Component> containers, List<Relationship> rel
     /** Metadata key for the ports of a container on a developer's computer, separated by commas. */
     public static final String PORTS = "ports";
 
+    /** Metadata key for the names that other containers use to reach a container, separated by commas. */
+    public static final String HOSTS = "hosts";
+
     /** What a file says about the service or library it belongs to. */
     public enum Kind {
         /** A framework shows that this is a service or an app. */

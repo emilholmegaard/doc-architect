@@ -46,12 +46,28 @@ Packages are named `module:package`, for example `backend:app/core`, where the m
 ## What runs
 
 The [C4 diagrams](architecture-overview.md#c4-diagrams) show what runs when the system is deployed. Each technology has a scanner that finds its
-services and apps, and two more read Docker Compose files and .NET Aspire hosts. All of them report the same kind of facts.
+services and apps, and three more read Docker Compose files, Kubernetes manifests and .NET Aspire hosts. All of them report the same kind of facts.
 DocArchitect then connects the services, so a call from a .NET service to a Java service is found like any other.
 To support another technology, add a scanner that extends `AbstractServiceScanner`.
 [ADR-029](adrs/029-deployment-model.md) explains the choices.
 
-If you choose groups, include `deployment` to read Docker Compose files.
+If you choose groups, include `deployment` to read Docker Compose files and Kubernetes manifests.
+
+### Kubernetes
+
+| What is read | What it is used for |
+|--------------|---------------------|
+| Deployments, StatefulSets, DaemonSets, CronJobs, Pods, Argo Rollouts, Knative Services | What runs. Jobs run once, so they are left out |
+| Services | The names that other workloads use |
+| Environment variables, arguments, ConfigMaps and Secrets | Connections, if a value has the name of a Service as a host |
+| Ingresses, HTTPRoutes, Istio VirtualServices, OpenShift Routes, and Services of type `LoadBalancer` or `NodePort` | What users can reach |
+| Resources of operators for PostgreSQL, Kafka, RabbitMQ, Redis, MongoDB and Elasticsearch | Databases and brokers |
+
+- Kustomize overlays are merged with their base by name. Prefixes and suffixes aren't added.
+- Workloads that are also in a Docker Compose file are shown once, also if their names differ.
+- A ConfigMap that several workloads load as a whole is skipped, because it doesn't say which of them uses an address.
+- Only `stringData` of Secrets is read, and only to find host names. No values are written to the output.
+- Helm templates are skipped, because they aren't valid YAML. Save the output of `helm template` in the project to include it.
 
 ## Settings
 
@@ -209,4 +225,5 @@ Group: `deployment`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `docker` | Docker Scanner | 90 |
+| `kubernetes` | Kubernetes Scanner | 91 |
 | `dotnet-aspire` | .NET Aspire Scanner | 90 |
