@@ -410,12 +410,12 @@ class JpaEntityScannerTest extends ScannerTestBase {
         // When: Scanner is executed
         ScanResult result = scanner.scan(context);
 
-        // Then: Should use snake_case conversion of class name
+        // Then: Should use the name that Spring Data gives it
         assertThat(result.success()).isTrue();
         assertThat(result.dataEntities()).hasSize(1);
 
         DataEntity entity = result.dataEntities().get(0);
-        assertThat(entity.name()).isEqualTo("data_point"); // snake_case conversion
+        assertThat(entity.name()).isEqualTo("dataPoint");
         assertThat(entity.type()).isEqualTo("collection");
     }
 

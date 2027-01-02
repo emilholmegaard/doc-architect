@@ -20,6 +20,7 @@ import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScanStatistics;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.base.AbstractJavaParserScanner;
 import com.docarchitect.core.scanner.base.FallbackParsingStrategy;
 import com.docarchitect.core.scanner.base.RegexPatterns;
@@ -134,20 +135,21 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
         }
 
         Map<String, ClassOrInterfaceDeclaration> superclasses = findMappedSuperclasses(javaFiles);
+        JavaTypes types = new JavaTypes(javaFiles, this::parseQuietly);
         for (Path javaFile : javaFiles) {
             statsBuilder.incrementFilesScanned();
 
             // Use three-tier parsing with fallback
             FileParseResult<EntityResult> result = parseWithFallback(
                 javaFile,
-                cu -> extractEntitiesFromAST(cu, superclasses),
+                cu -> extractEntitiesFromAST(cu, superclasses, types, javaFile),
                 createFallbackStrategy(),
                 statsBuilder
             );
 
             if (result.isSuccess()) {
                 for (EntityResult entityResult : result.getData()) {
-                    dataEntities.add(entityResult.entity());
+                    dataEntities.add(entityResult.entity().withSource(AbstractPackageDependencyScanner.relativePath(context, javaFile)));
                     relationships.addAll(entityResult.relationships());
                 }
             }
@@ -203,7 +205,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
                 fields.addAll(0, current.getFields());
             }
         }
-        fields.removeIf(FieldDeclaration::isStatic);
+        fields.removeIf(field -> !JavaTypes.isStored(field));
         return fields;
     }
 
@@ -215,7 +217,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
      * @return list of entity results (entities + relationships)
      */
     private List<EntityResult> extractEntitiesFromAST(
-        CompilationUnit cu, Map<String, ClassOrInterfaceDeclaration> superclasses
+        CompilationUnit cu, Map<String, ClassOrInterfaceDeclaration> superclasses, JavaTypes types, Path file
     ) {
         List<EntityResult> results = new ArrayList<>();
 
@@ -246,6 +248,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
             List<DataEntity.Field> fields = new ArrayList<>();
             List<Relationship> relationships = new ArrayList<>();
             String primaryKey = null;
+            List<DataEntity.Index> indexes = new ArrayList<>(JavaTypes.indexes(classDecl));
 
             for (FieldDeclaration fieldDecl : fieldsWithInherited(classDecl, superclasses)) {
                 Optional<AnnotationExpr> relationshipAnnotation = fieldDecl.getAnnotations().stream()
@@ -254,10 +257,14 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
 
                 if (relationshipAnnotation.isPresent()) {
                     extractRelationship(fieldDecl, fullyQualifiedName, relationshipAnnotation.get(), relationships);
+                    addKey(fieldDecl, relationshipAnnotation.get(), fields, indexes);
                 } else {
-                    DataEntity.Field field = extractField(fieldDecl);
+                    DataEntity.Field field = withContent(extractField(fieldDecl), fieldDecl, isMongoDocument, types, file);
                     if (field != null) {
                         fields.add(field);
+                        if (JavaTypes.isTrue(fieldDecl, COLUMN_ANNOTATION, "unique") || fieldDecl.isAnnotationPresent("Indexed")) {
+                            indexes.add(new DataEntity.Index(List.of(field.name()), !isMongoDocument || JavaTypes.isTrue(fieldDecl, "Indexed", "unique")));
+                        }
                         if (isIdField(fieldDecl) && primaryKey == null) {
                             primaryKey = field.name();
                         }
@@ -271,7 +278,9 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
                 entityType,
                 fields,
                 primaryKey,
-                description
+                description,
+                indexes.stream().distinct().toList(),
+                null
             );
 
             results.add(new EntityResult(entity, relationships));
@@ -367,7 +376,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
         if (matcher.find()) {
             return matcher.group(1);
         }
-        return toSnakeCase(className);
+        return collectionName(className);
     }
 
     /**
@@ -395,80 +404,6 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
         return fields;
     }
 
-    /**
-     * @deprecated Use {@link #extractEntitiesFromAST(CompilationUnit, Map)} instead
-     */
-    @Deprecated
-    private void parseJpaEntities(Path javaFile, List<DataEntity> dataEntities, List<Relationship> relationships) throws IOException {
-        Optional<CompilationUnit> cuOpt = parseJavaFile(javaFile);
-        if (cuOpt.isEmpty()) {
-            return;
-        }
-
-        CompilationUnit cu = cuOpt.get();
-        cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
-            Optional<AnnotationExpr> entityAnnotation = classDecl.getAnnotations().stream()
-                .filter(ann -> ENTITY_ANNOTATIONS.contains(ann.getNameAsString()))
-                .findFirst();
-
-            if (entityAnnotation.isEmpty()) {
-                return;
-            }
-
-            String annotationType = entityAnnotation.get().getNameAsString();
-            boolean isMongoDocument = DOCUMENT_ANNOTATION.equals(annotationType);
-
-            String className = classDecl.getNameAsString();
-            String packageName = cu.getPackageDeclaration()
-                .map(pd -> pd.getNameAsString())
-                .orElse("");
-
-            String fullyQualifiedName = packageName.isEmpty() ? className : packageName + "." + className;
-            String tableName = isMongoDocument
-                ? extractCollectionName(classDecl, className)
-                : extractTableName(classDecl, className);
-            String entityType = isMongoDocument ? DATA_ENTITY_TYPE_COLLECTION : DATA_ENTITY_TYPE_TABLE;
-            String description = (isMongoDocument ? DOCUMENT_DESCRIPTION_PREFIX : ENTITY_DESCRIPTION_PREFIX) + className;
-
-            List<DataEntity.Field> fields = new ArrayList<>();
-            String primaryKey = null;
-
-            for (FieldDeclaration fieldDecl : classDecl.getFields()) {
-                Optional<AnnotationExpr> relationshipAnnotation = fieldDecl.getAnnotations().stream()
-                    .filter(ann -> RELATIONSHIP_ANNOTATIONS.contains(ann.getNameAsString()))
-                    .findFirst();
-
-                if (relationshipAnnotation.isPresent()) {
-                    extractRelationship(fieldDecl, fullyQualifiedName, relationshipAnnotation.get(), relationships);
-                } else {
-                    DataEntity.Field field = extractField(fieldDecl);
-                    if (field != null) {
-                        fields.add(field);
-                        if (isIdField(fieldDecl) && primaryKey == null) {
-                            primaryKey = field.name();
-                        }
-                    }
-                }
-            }
-
-            DataEntity entity = new DataEntity(
-                fullyQualifiedName,
-                tableName,
-                entityType,
-                fields,
-                primaryKey,
-                description
-            );
-
-            dataEntities.add(entity);
-            log.debug("Found {} entity: {} -> {}: {}",
-                isMongoDocument ? "MongoDB" : "JPA",
-                fullyQualifiedName,
-                entityType,
-                tableName);
-        });
-    }
-
     private String extractTableName(ClassOrInterfaceDeclaration classDecl, String className) {
         return classDecl.getAnnotations().stream()
             .filter(ann -> TABLE_ANNOTATION.equals(ann.getNameAsString()))
@@ -490,11 +425,47 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
                 .filter(pair -> COLLECTION_ATTRIBUTE.equals(pair.getNameAsString()))
                 .findFirst()
                 .map(pair -> pair.getValue().toString().replaceAll("\"", "")))
-            .orElse(toSnakeCase(className));
+            .orElse(collectionName(className));
+    }
+
+    private Optional<CompilationUnit> parseQuietly(Path file) {
+        try {
+            return parseAnyJavaFile(file);
+        } catch (IOException e) {
+            log.debug("Failed to read {}: {}", file, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /** Adds the fields of an object that is stored in the same row or document. */
+    private DataEntity.Field withContent(DataEntity.Field field, FieldDeclaration declaration, boolean isDocument, JavaTypes types, Path file) {
+        boolean isEmbedded = declaration.isAnnotationPresent("Embedded") || declaration.isAnnotationPresent("EmbeddedId");
+        return new DataEntity.Field(field.name(), field.dataType(), field.nullable(), field.description(), types.inside(declaration.getElementType().asString(), file,
+            type -> isDocument || isEmbedded || type.isAnnotationPresent("Embeddable"), this::extractField));
+    }
+
+    /** Adds the column with the key of a relation, if this table has it. */
+    private void addKey(FieldDeclaration declaration, AnnotationExpr relation, List<DataEntity.Field> fields, List<DataEntity.Index> indexes) {
+        boolean isToOne = relation.getNameAsString().endsWith("ToOne");
+        if (!isToOne || JavaTypes.attribute(declaration, relation.getNameAsString(), "mappedBy").isPresent()) {
+            return;
+        }
+        String column = keyColumn(declaration);
+        boolean isRequired = JavaTypes.attribute(declaration, relation.getNameAsString(), "optional").filter(value -> FALSE_LITERAL.equals(value.toString())).isPresent()
+            || JavaTypes.attribute(declaration, "JoinColumn", NULLABLE_ATTRIBUTE).filter(value -> FALSE_LITERAL.equals(value.toString())).isPresent();
+        fields.add(new DataEntity.Field(column, declaration.getElementType().asString(), !isRequired, null));
+        if (JavaTypes.isTrue(declaration, "JoinColumn", "unique")) {
+            indexes.add(new DataEntity.Index(List.of(column), true));
+        }
+    }
+
+    private String keyColumn(FieldDeclaration declaration) {
+        return JavaTypes.text(declaration, "JoinColumn", "name").orElseGet(() -> toSnakeCase(declaration.getVariables().get(0).getNameAsString()) + "_id");
     }
 
     private DataEntity.Field extractField(FieldDeclaration fieldDecl) {
-        String fieldName = fieldDecl.getVariables().get(0).getNameAsString();
+        String fieldName = JavaTypes.text(fieldDecl, COLUMN_ANNOTATION, "name").or(() -> JavaTypes.text(fieldDecl, "Field", "value"))
+            .orElseGet(() -> fieldDecl.getVariables().get(0).getNameAsString());
         String fieldType = fieldDecl.getElementType().asString();
 
         boolean isNullable = fieldDecl.getAnnotations().stream()
@@ -542,5 +513,10 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
 
     protected String toSnakeCase(String camelCase) {
         return camelCase.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase();
+    }
+
+    /** Spring Data names a collection after the class: {@code customerOrder} for {@code CustomerOrder}. */
+    private static String collectionName(String className) {
+        return Character.toLowerCase(className.charAt(0)) + className.substring(1);
     }
 }

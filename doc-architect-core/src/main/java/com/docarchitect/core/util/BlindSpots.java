@@ -76,7 +76,6 @@ public final class BlindSpots {
         new Technology("Slim", "endpoints", Set.of("php"), List.of("Slim\\Factory\\AppFactory")),
         new Technology("Sinatra", "endpoints", Set.of("rb"), List.of("Sinatra::Base", "require 'sinatra'")),
         new Technology("FastEndpoints or Ardalis endpoints", "endpoints", Set.of("cs"), List.of("using FastEndpoints", "EndpointBaseAsync")),
-        new Technology("Terraform", "resources", Set.of("tf"), List.of()),
         new Technology("Bicep", "resources", Set.of("bicep"), List.of()),
         new Technology("Helm templates", "resources", Set.of("yaml", "yml", "tpl"), List.of("{{ .Values", "{{- .Values", "{{ include", "{{- include"))
     );

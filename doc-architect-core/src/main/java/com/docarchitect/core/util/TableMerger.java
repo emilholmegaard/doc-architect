@@ -41,7 +41,8 @@ public record TableMerger(List<DataEntity> entities, List<Relationship> relation
                 renamed.put(table.name(), entity.componentId());
             }
             entities.add(table == null || table.fields().size() <= entity.fields().size() ? entity : new DataEntity(
-                entity.componentId(), entity.name(), entity.type(), table.fields(), table.primaryKey(), entity.description()));
+                entity.componentId(), entity.name(), entity.type(), table.fields(), table.primaryKey(), entity.description(),
+                table.indexes().isEmpty() ? entity.indexes() : table.indexes(), entity.source()));
         }
         sql.stream().filter(table -> !renamed.containsKey(sqlByName.get(key(table.name())).name())).forEach(entities::add);
         List<Relationship> links = relationships.stream().map(link -> !SQL.equals(link.technology()) ? link : new Relationship(

@@ -1,5 +1,6 @@
 package com.docarchitect.core.scanner.impl.dotnet;
 
+import java.util.stream.Stream;
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
@@ -11,6 +12,7 @@ import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
 import com.docarchitect.core.scanner.ast.AstParserFactory;
 import com.docarchitect.core.scanner.ast.DotNetAst;
 import com.docarchitect.core.scanner.base.AbstractAstScanner;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.base.SourceText;
 import com.docarchitect.core.util.InverseRelationships;
 import com.docarchitect.core.scanner.base.FallbackParsingStrategy;
@@ -123,6 +125,9 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
     /** A relation in that part: {@code HasOne<Payment>().WithMany()}, or {@code HasMany(buyer => buyer.Payments).WithOne()}. */
     private static final Pattern CONFIGURED_RELATION = Pattern.compile(
         "\\.Has(One|Many)(?:<(?:\\w+\\.)*(\\w+)>)?\\(\\s*(?:\\w+\\s*=>\\s*\\w+\\.(\\w+)|\"(\\w+)\")?\\s*\\)\\s*\\.With(One|Many)\\(");
+    private static final Pattern CONFIGURED_INDEX = Pattern.compile("\\.HasIndex\\(((?:[^()]|\\([^()]*\\))*)\\)");
+    private static final Pattern MEMBER = Pattern.compile("\\b\\w+\\.(\\w+)");
+    private static final Pattern CLASS_INDEX = Pattern.compile("\\[Index\\(((?:[^()]|\\([^()]*\\))*)\\)](?:\\s*\\[[^\\]]*])*\\s*public\\s+(?:\\w+\\s+)*class\\s+(\\w+)");
     private static final Pattern TO_TABLE = Pattern.compile("\\.ToTable\\(\\s*\"([^\"]+)\"");
 
     /** Messages to other systems can share a base class with entities. */
@@ -289,7 +294,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             FileParseResult<EntityResult> result = parseWithFallback(
                 csFile,
                 classes -> extractEntitiesFromAST(
-                    classes.stream().map(type -> withInheritedProperties(type, classesByName)).toList(), entityNames, tableNames),
+                    classes.stream().map(type -> withInheritedProperties(type, classesByName)).toList(), entityNames, tableNames, classesByName),
                 createFallbackStrategy(entityNames, tableNames),
                 statsBuilder
             );
@@ -300,7 +305,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                     if (!isClosest(csFile, contextsOfEntity.get(name), filesOfClass.getOrDefault(name, List.of()))) {
                         continue; // A class with the same name in another application, such as a mobile app
                     }
-                    dataEntities.add(entityResult.entity());
+                    dataEntities.add(entityResult.entity().withSource(AbstractPackageDependencyScanner.relativePath(context, csFile)));
                     relationships.addAll(entityResult.relationships());
                 }
             }
@@ -311,10 +316,14 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                 String content = readFileContent(csFile);
                 addMigratorKeys(content, entityNames, relationships);
                 addConfiguredRelations(content, entityNames, filesOfClass, relationships);
+                addConfiguredIndexes(content, dataEntities);
             } catch (IOException e) {
                 log.warn("Failed to read file: {} - {}", csFile, e.getMessage());
             }
         }
+
+        List<Relationship> keys = new ArrayList<>(keys(relationships, classesByName));
+        applySnapshots(context, csFiles, dataEntities, keys);
 
         ScanStatistics statistics = statsBuilder.build();
         log.info("Found {} Entity Framework entities and {} relationships (success rate: {:.1f}%, overall parse rate: {:.1f}%)",
@@ -326,10 +335,40 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             List.of(),
             List.of(),
             dataEntities,
-            keys(relationships, classesByName),
+            keys,
             List.of(),
             statistics
         );
+    }
+
+    /** The snapshot of a context is what the database has, so it replaces what the classes say. */
+    private void applySnapshots(ScanContext context, List<Path> files, List<DataEntity> entities, List<Relationship> keys) {
+        Set<String> contexts = new HashSet<>();
+        Set<String> taken = new HashSet<>();
+        for (Path file : files.stream().filter(path -> path.getFileName().toString().endsWith("ModelSnapshot.cs")).sorted().toList()) {
+            try {
+                Optional<EntityFrameworkSnapshot> snapshot = EntityFrameworkSnapshot.read(readFileContent(file));
+                // Some projects have migrations for each kind of database
+                if (snapshot.isEmpty() || !contexts.add(snapshot.get().context())) {
+                    continue;
+                }
+                List<DataEntity> tables = snapshot.get().tables(AbstractPackageDependencyScanner.relativePath(context, file));
+                Set<String> names = tables.stream().map(DataEntity::componentId).collect(Collectors.toSet());
+                entities.removeIf(entity -> names.contains(entity.componentId()) && !taken.contains(entity.componentId()));
+                keys.removeIf(key -> names.contains(key.sourceId()) && !taken.contains(key.sourceId()));
+                // Two contexts can store the same class, each in its own database
+                tables.forEach(table -> entities.add(!taken.contains(table.componentId()) ? table : new DataEntity(
+                    snapshot.get().context() + "." + table.componentId(), table.name(), table.type(), table.fields(), table.primaryKey(),
+                    table.description(), table.indexes(), table.source())));
+                snapshot.get().relationships(RELATIONSHIP_SOURCE).forEach(key -> keys.add(new Relationship(
+                    taken.contains(key.sourceId()) ? snapshot.get().context() + "." + key.sourceId() : key.sourceId(),
+                    taken.contains(key.targetId()) ? snapshot.get().context() + "." + key.targetId() : key.targetId(),
+                    key.type(), key.description(), key.technology())));
+                taken.addAll(names);
+            } catch (IOException | RuntimeException e) {
+                log.warn("Failed to read snapshot: {} - {}", file, e.toString());
+            }
+        }
     }
 
     private static void addMigratorKeys(String content, Set<String> entityNames, List<Relationship> relationships) {
@@ -360,7 +399,8 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
      * @return list of entity results (entity + relationships)
      */
     private List<EntityResult> extractEntitiesFromAST(
-        List<DotNetAst.CSharpClass> classes, Set<String> entityNames, Map<String, String> tableNames
+        List<DotNetAst.CSharpClass> classes, Set<String> entityNames, Map<String, String> tableNames,
+        Map<String, DotNetAst.CSharpClass> classesByName
     ) {
         List<EntityResult> results = new ArrayList<>();
         Set<String> processedEntities = new HashSet<>();
@@ -380,7 +420,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             processedEntities.add(className);
 
             // Extract properties and detect primary key
-            List<DataEntity.Field> fields = extractEntityFieldsFromAst(csharpClass, entityNames);
+            List<DataEntity.Field> fields = extractEntityFieldsFromAst(csharpClass, entityNames, classesByName, 0);
             String primaryKey = findPrimaryKeyFromProperties(csharpClass);
 
             // Extract relationships
@@ -554,6 +594,32 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                 }
             }
         }
+    }
+
+    /** Adds indexes that are in the configuration: {@code builder.HasIndex(order => order.Number).IsUnique()}. */
+    private static void addConfiguredIndexes(String content, List<DataEntity> tables) {
+        if (!content.contains("HasIndex(") && !content.contains("[Index(")) {
+            return;
+        }
+        String code = SourceText.withoutComments(content);
+        List<MatchResult> entities = CONFIGURED_ENTITY.matcher(code).results().toList();
+        for (int i = 0; i < entities.size(); i++) {
+            int end = i + 1 < entities.size() ? entities.get(i + 1).start() : code.length();
+            Matcher index = CONFIGURED_INDEX.matcher(code).region(entities.get(i).end(), end);
+            while (index.find()) {
+                addIndex(tables, entities.get(i).group(1), MEMBER.matcher(index.group(1)).results().map(name -> name.group(1)).toList(),
+                    code.substring(index.end(), Math.min(end, code.indexOf(';', index.end()) < 0 ? end : code.indexOf(';', index.end()))).contains(".IsUnique()"));
+            }
+        }
+        CLASS_INDEX.matcher(code).results().forEach(index -> addIndex(tables, index.group(2), Pattern.compile("nameof\\((?:\\w+\\.)?(\\w+)\\)|\"(\\w+)\"")
+            .matcher(index.group(1).replaceAll("Name\\s*=\\s*\"[^\"]*\"", "")).results().map(name -> name.group(1) != null ? name.group(1) : name.group(2)).toList(),
+            index.group(1).matches("(?s).*IsUnique\\s*=\\s*true.*")));
+    }
+
+    private static void addIndex(List<DataEntity> tables, String entity, List<String> columns, boolean unique) {
+        DataEntity.Index index = new DataEntity.Index(columns, unique);
+        tables.replaceAll(table -> !table.componentId().equals(entity) || columns.isEmpty() || table.indexes().contains(index) ? table
+            : table.withIndexes(Stream.concat(table.indexes().stream(), Stream.of(index)).toList()));
     }
 
     /** Returns the entity that a property refers to. Read from the text, because such a property often can't be set, as in {@code Buyer Buyer { get; }}. */
@@ -750,7 +816,9 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
     /**
      * Extracts entity fields from AST, filtering out navigation properties.
      */
-    private List<DataEntity.Field> extractEntityFieldsFromAst(DotNetAst.CSharpClass csharpClass, Set<String> entityNames) {
+    private List<DataEntity.Field> extractEntityFieldsFromAst(
+        DotNetAst.CSharpClass csharpClass, Set<String> entityNames, Map<String, DotNetAst.CSharpClass> classesByName, int depth
+    ) {
         List<DataEntity.Field> fields = new ArrayList<>();
 
         for (DotNetAst.Property property : csharpClass.properties()) {
@@ -765,7 +833,10 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             String sqlType = mapCSharpTypeToSql(type);
             boolean nullable = type.contains("?");
 
-            DataEntity.Field field = new DataEntity.Field(name, sqlType, nullable, null);
+            // Owned types are columns of the same table, or a JSON document in one column
+            DotNetAst.CSharpClass owned = classesByName.get(type.replaceAll("^[\\w.]+<|[>?]", ""));
+            DataEntity.Field field = new DataEntity.Field(name, sqlType, nullable, null, owned == null || depth > 3 || owned == csharpClass ? List.of()
+                : extractEntityFieldsFromAst(withInheritedProperties(owned, classesByName), entityNames, classesByName, depth + 1));
             fields.add(field);
 
             log.debug("Found field: {}.{} ({})", csharpClass.name(), name, sqlType);

@@ -18,6 +18,7 @@ public class PrismaSchemaScanner extends AbstractSourceScanner {
 
     private static final Pattern MODEL = Pattern.compile("^model\\s+(\\w+)\\s*\\{(.*?)^}", Pattern.MULTILINE | Pattern.DOTALL);
     private static final Pattern FIELD = Pattern.compile("^\\s*(\\w+)\\s+(\\w+)(\\[])?(\\?)?(.*)$");
+    private static final Pattern INDEX = Pattern.compile("@@(unique|index)\\(\\s*(?:fields:\\s*)?\\[([^\\]]+)]");
     private static final Pattern MAPPED_TABLE = Pattern.compile("@@map\\(\\s*(?:name:\\s*)?\"([^\"]+)\"");
     private static final Pattern MAPPED_COLUMN = Pattern.compile("@map\\(\\s*(?:name:\\s*)?\"([^\"]+)\"");
     private static final Pattern RELATION_FIELDS = Pattern.compile("@relation\\(.*fields:\\s*\\[([^\\]]+)]");
@@ -81,11 +82,16 @@ public class PrismaSchemaScanner extends AbstractSourceScanner {
                     String name = column.find() ? column.group(1) : field.group(1);
                     fields.add(new DataEntity.Field(name, field.group(2) + (field.group(3) == null ? "" : "[]"),
                         field.group(4) != null, null));
+                    if (attributes.matches(".*(?<!@)@unique\\b.*")) {
+                        findings.index(table, List.of(name), true);
+                    }
                     if (attributes.matches(".*@id\\b.*")) {
                         primaryKey = name;
                     }
                 }
             }
+            INDEX.matcher(body).results().forEach(index -> findings.index(table, Pattern.compile(",").splitAsStream(index.group(2).replaceAll("\\([^)]*\\)", ""))
+                .map(String::strip).filter(name -> !name.isEmpty()).toList(), index.group(1).equals("unique")));
             findings.table(table, model.group(1), "table", fields, primaryKey, "Prisma model: " + model.group(1));
         });
     }

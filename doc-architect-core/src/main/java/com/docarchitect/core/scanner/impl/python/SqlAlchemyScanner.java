@@ -72,6 +72,9 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
     private static final String REGEX_TABLE_TRUE = "table\\s*=\\s*True";
     private static final String REGEX_FOREIGN_KEY = "(?:foreign_key\\s*=|\\bForeignKey\\()\\s*(?:['\"](.+?)['\"]|(\\w+)\\.\\w+)";
 
+    private static final Pattern UNIQUE = Pattern.compile("\\bunique\\s*=\\s*True");
+    private static final Pattern INDEXED = Pattern.compile("\\bindex\\s*=\\s*True");
+    private static final Pattern TABLE_INDEX = Pattern.compile("\\b(UniqueConstraint|Index)\\s*(\\()");
     private static final Pattern TABLENAME_PATTERN = Pattern.compile(REGEX_TABLENAME);
     private static final Pattern PRIMARY_KEY_PATTERN = Pattern.compile(REGEX_PRIMARY_KEY);
     private static final Pattern NULLABLE_PATTERN = Pattern.compile(REGEX_NULLABLE);
@@ -100,7 +103,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
     /** Base classes of tables by convention. Others are found in the code. */
     private static final Set<String> USUAL_BASES = Set.of("Base", "db.Model");
     private static final String SQLALCHEMY_RELATIONSHIP_DESCRIPTION = "SQLAlchemy relationship";
-    private static final String FOREIGN_KEY_DESCRIPTION = "Foreign key reference";
+    private static final String FOREIGN_KEY_DESCRIPTION = "Foreign key: ";
     private static final String SQLALCHEMY_MODEL_PREFIX = "SQLAlchemy Model: ";
     private static final String COLUMN_FUNCTION_NAME = "Column";
     private static final String MAPPED_COLUMN_FUNCTION_NAME = "mapped_column";
@@ -340,6 +343,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
             String name = arguments.isEmpty() ? null : SourceText.literal(arguments.getFirst()).orElse(null);
             List<DataEntity.Field> fields = new ArrayList<>();
             List<String> keys = new ArrayList<>();
+            List<DataEntity.Index> indexes = new ArrayList<>(tableIndexes(statement));
             for (String argument : arguments) {
                 Matcher column = TABLE_COLUMN.matcher(argument);
                 if (!column.find()) {
@@ -355,9 +359,10 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
                 if (isPrimaryKey(argument)) {
                     keys.add(columnName);
                 }
+                addIndex(columnName, argument, indexes);
                 String target = extractTargetEntityFromForeignKey(extractForeignKey(argument));
                 if (name != null && target != null) {
-                    relationships.add(new Relationship(name, target, RelationshipType.DEPENDS_ON, FOREIGN_KEY_DESCRIPTION,
+                    relationships.add(new Relationship(name, target, RelationshipType.DEPENDS_ON, FOREIGN_KEY_DESCRIPTION + name + "." + columnName + " -> " + target,
                         SQLALCHEMY_TECHNOLOGY));
                 }
             }
@@ -365,9 +370,30 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
                 associations.add(name);
                 associations.add(table.group(1));
                 entities.add(new DataEntity(name, name, TABLE_TYPE, fields, keys.isEmpty() ? null : String.join(", ", keys),
-                    "SQLAlchemy Table: " + name));
+                    "SQLAlchemy Table: " + name, indexes, null));
             }
         }
+    }
+
+    private static void addIndex(String column, String definition, List<DataEntity.Index> indexes) {
+        if (definition != null && (UNIQUE.matcher(definition).find() || INDEXED.matcher(definition).find())) {
+            indexes.add(new DataEntity.Index(List.of(column), UNIQUE.matcher(definition).find()));
+        }
+    }
+
+    /** Reads {@code UniqueConstraint("a", "b")} and {@code Index("name", "a", "b")}. */
+    private static List<DataEntity.Index> tableIndexes(String text) {
+        List<DataEntity.Index> indexes = new ArrayList<>();
+        TABLE_INDEX.matcher(text).results().forEach(index -> {
+            boolean isUnique = index.group(1).equals("UniqueConstraint");
+            List<String> arguments = SourceText.arguments(text, index.start(2));
+            List<String> columns = arguments.stream().skip(isUnique ? 0 : 1).filter(argument -> SourceText.literal(argument).isPresent() || argument.matches("\\w+"))
+                .map(argument -> SourceText.literal(argument).orElse(argument)).toList();
+            if (!columns.isEmpty()) {
+                indexes.add(new DataEntity.Index(columns, isUnique || arguments.stream().anyMatch(argument -> UNIQUE.matcher(argument).find())));
+            }
+        });
+        return indexes;
     }
 
     private Map<String, ModelClass> readModelClasses(List<Path> pythonFiles, Set<String> bases) {
@@ -412,10 +438,14 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
     private static List<Relationship> withEntityNames(List<Relationship> relationships, List<DataEntity> entities) {
         Map<String, String> classNames = new HashMap<>();
         entities.forEach(entity -> classNames.put(toPascalCase(entity.name()), entity.componentId()));
-        return relationships.stream().map(relationship -> new Relationship(relationship.sourceId(),
-            FOREIGN_KEY_DESCRIPTION.equals(relationship.description())
-                ? classNames.getOrDefault(relationship.targetId(), relationship.targetId()) : relationship.targetId(),
-            relationship.type(), relationship.description(), relationship.technology())).toList();
+        return relationships.stream().map(relationship -> {
+            if (!relationship.description().startsWith(FOREIGN_KEY_DESCRIPTION)) {
+                return relationship;
+            }
+            String target = classNames.getOrDefault(relationship.targetId(), relationship.targetId());
+            return new Relationship(relationship.sourceId(), target, relationship.type(),
+                relationship.description().replaceFirst("->.*", Matcher.quoteReplacement("-> " + target)), relationship.technology());
+        }).distinct().toList();
     }
 
     /**
@@ -473,6 +503,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
             List<DataEntity.Field> fields = new ArrayList<>();
             List<Relationship> relationships = new ArrayList<>();
             String primaryKey = null;
+            List<DataEntity.Index> indexes = new ArrayList<>();
 
             // Columns can come from base classes and mixins that are not tables themselves
             List<PythonAst.Field> classFields = fieldsWithInherited(pythonClass.name(), classesByName, new HashSet<>());
@@ -521,7 +552,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
                                     pythonClass.name(),
                                     targetEntity,
                                     RelationshipType.DEPENDS_ON,
-                                    FOREIGN_KEY_DESCRIPTION,
+                                    FOREIGN_KEY_DESCRIPTION + pythonClass.name() + "." + field.name() + " -> " + targetEntity,
                                     SQLALCHEMY_TECHNOLOGY
                                 );
                                 relationships.add(fkRel);
@@ -537,6 +568,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
                         );
 
                         fields.add(dataField);
+                        addIndex(field.name(), field.value(), indexes);
 
                         if (isPrimaryKey && primaryKey == null) {
                             primaryKey = field.name();
@@ -557,7 +589,9 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
                     TABLE_TYPE,
                     fields,
                     primaryKey,
-                    SQLALCHEMY_MODEL_PREFIX + pythonClass.name()
+                    SQLALCHEMY_MODEL_PREFIX + pythonClass.name(),
+                    indexes,
+                    null
                 );
 
                 results.add(new EntityResult(entity, relationships));

@@ -1,5 +1,11 @@
 package com.docarchitect.core.scanner.impl.go;
 
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
+import com.docarchitect.core.model.RelationshipType;
+import com.docarchitect.core.model.Relationship;
+import java.util.Locale;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -104,6 +110,14 @@ public class GoStructScanner extends AbstractRegexScanner {
     /** The method that GORM and XORM ask for the name of a table. */
     private static final Pattern TABLE_NAME = Pattern.compile(
         "func\\s*\\(\\s*(?:\\w+\\s+)?\\*?(\\w+)\\)\\s*TableName\\(\\)\\s*string\\s*\\{\\s*return\\s*[\"`](\\w+)[\"`]");
+
+    private static final Pattern PLAIN_FIELD = Pattern.compile("(?m)^[ \\t]*([A-Z]\\w*)[ \\t]+([*\\[\\]\\w.]+)[ \\t]*(?:`([^`]*)`)?[ \\t]*$");
+    private static final Pattern SIMPLE_TYPE = Pattern.compile("\\*?(?:string|bool|u?int\\d*|float\\d+|time\\.Time|\\[]byte|(?:sql|null|uuid|datatypes|decimal)\\.\\w+)");
+    private static final Pattern INDEX_TAG = Pattern.compile("(?<=[;\"\\s(])(uniqueIndex|index|unique|UNIQUE|INDEX)(?:[:(]([\\w]*))?(?=[;\"\\s,)])");
+
+    /** A struct with a table, and the types of its fields. */
+    private record Model(String struct, String table, Map<String, String> fields) {
+    }
 
     private static final String SCANNER_ID = "go-struct";
     private static final String SCANNER_DISPLAY_NAME = "Go Struct Scanner";
@@ -272,6 +286,7 @@ public class GoStructScanner extends AbstractRegexScanner {
         }
 
         Map<String, String> tableNames = readTableNames(goFiles);
+        List<Model> models = new ArrayList<>();
         int parsedFiles = 0;
         int skippedFiles = 0;
 
@@ -283,7 +298,7 @@ public class GoStructScanner extends AbstractRegexScanner {
             }
 
             try {
-                parseGoStructs(goFile, tableNames, dataEntities);
+                parseGoStructs(goFile, AbstractPackageDependencyScanner.relativePath(context, goFile), tableNames, dataEntities, models);
                 parsedFiles++;
             } catch (Exception e) {
                 log.error("Failed to parse Go file: {}", goFile, e);
@@ -301,7 +316,7 @@ public class GoStructScanner extends AbstractRegexScanner {
             List.of(), // No API endpoints
             List.of(), // No message flows
             dataEntities,
-            List.of(), // No relationships
+            relationships(models),
             List.of()  // No warnings
         );
     }
@@ -324,11 +339,13 @@ public class GoStructScanner extends AbstractRegexScanner {
      * Parses a single Go file and extracts struct definitions with database tags.
      *
      * @param goFile path to Go file
+     * @param source path of the file, relative to the project
      * @param tableNames table names by directory and struct
+     * @param models list to add the structs for the relations between them
      * @param dataEntities list to add discovered data entities
      * @throws IOException if file cannot be read
      */
-    private void parseGoStructs(Path goFile, Map<String, String> tableNames, List<DataEntity> dataEntities) throws IOException {
+    private void parseGoStructs(Path goFile, String source, Map<String, String> tableNames, List<DataEntity> dataEntities, List<Model> models) throws IOException {
         String content = SourceText.withoutComments(readFileContent(goFile));
         String componentId = extractComponentId(goFile, content);
 
@@ -361,13 +378,71 @@ public class GoStructScanner extends AbstractRegexScanner {
                     "table",
                     fields,
                     primaryKey,
-                    "Go ORM Model: " + structName
+                    "Go ORM Model: " + structName,
+                    parseIndexes(structBody),
+                    source
                 );
+                models.add(new Model(structName, tableName, isGorm(structBody) ? plainFields(structBody) : Map.of()));
 
                 dataEntities.add(entity);
                 log.debug("Found Go struct entity: {} -> table: {}", structName, tableName);
             }
         }
+    }
+
+    private static boolean isGorm(String structBody) {
+        return structBody.contains(GORM_TAG_MARKER) || structBody.contains(GORM_MODEL_EMBED);
+    }
+
+    /** Returns the types of the exported fields, except those that GORM leaves out or that have another column. */
+    private static Map<String, String> plainFields(String structBody) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        PLAIN_FIELD.matcher(structBody).results().filter(field -> field.group(3) == null || !NOT_STORED.matcher(field.group(3)).find() && !field.group(3).contains("column:"))
+            .forEach(field -> fields.put(field.group(1), field.group(2)));
+        return fields;
+    }
+
+    private List<DataEntity.Index> parseIndexes(String structBody) {
+        Map<String, List<String>> names = new LinkedHashMap<>();
+        Set<String> unique = new HashSet<>();
+        FIELD_WITH_TAG.matcher(structBody).results().forEach(field -> {
+            String column = extractColumnName(field.group(1), field.group(3));
+            INDEX_TAG.matcher(field.group(3)).results().forEach(index -> {
+                // Columns with the same name of an index are one index
+                String key = index.group(2) != null && !index.group(2).isEmpty() ? index.group(2) : column + index.group(1);
+                names.computeIfAbsent(key, name -> new ArrayList<>()).add(column);
+                if (index.group(1).toLowerCase(Locale.ROOT).startsWith("unique") || field.group(3).contains(key + ",unique")) {
+                    unique.add(key);
+                }
+            });
+        });
+        return names.entrySet().stream().map(index -> new DataEntity.Index(index.getValue(), unique.contains(index.getKey()))).distinct().toList();
+    }
+
+    /** Connects structs as GORM does: a list of orders in a user means that orders have the key of the user. */
+    private List<Relationship> relationships(List<Model> models) {
+        Map<String, Model> byName = new HashMap<>();
+        models.forEach(model -> byName.putIfAbsent(model.struct(), model));
+        Set<Relationship> relationships = new LinkedHashSet<>();
+        for (Model model : models) {
+            model.fields().forEach((name, type) -> {
+                Model other = byName.get(type.replaceAll("^[*\\[\\]]+|^(?:\\[])?\\*?\\w+\\.", ""));
+                if (other == null) {
+                    return;
+                }
+                if (model.fields().containsKey(name + "ID") || model.fields().containsKey(name + "Id")) {
+                    relationships.add(key(model, toSnakeCase(name) + "_id", other));
+                } else if (other.fields().containsKey(model.struct() + "ID") || other.fields().containsKey(model.struct() + "Id")) {
+                    relationships.add(key(other, toSnakeCase(model.struct()) + "_id", model));
+                }
+            });
+        }
+        return List.copyOf(relationships);
+    }
+
+    private static Relationship key(Model source, String column, Model target) {
+        return new Relationship(source.table(), target.table(), RelationshipType.DEPENDS_ON,
+            "Foreign key: " + source.table() + "." + column + " -> " + target.table(), "GORM");
     }
 
     /**
@@ -463,6 +538,16 @@ public class GoStructScanner extends AbstractRegexScanner {
 
             fields.add(field);
             log.debug("Found field: {} ({}) nullable={}", columnName, dataType, nullable);
+        }
+
+        // GORM also stores exported fields without tags
+        if (isGorm(structBody)) {
+            plainFields(structBody).forEach((name, type) -> {
+                String column = toSnakeCase(name);
+                if (SIMPLE_TYPE.matcher(type).matches() && fields.stream().noneMatch(field -> field.name().equals(column))) {
+                    fields.add(new DataEntity.Field(column, mapGoTypeToSql(type), true, null));
+                }
+            });
         }
 
         // Add standard GORM model fields if gorm.Model is embedded

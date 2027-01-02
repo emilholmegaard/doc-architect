@@ -25,6 +25,8 @@ public class RailsSchemaScanner extends AbstractSourceScanner {
     private static final Pattern TABLE = Pattern.compile(
         "^\\s*create_table\\s+[\"':]([\\w.]+)[\"']?(.*?)\\bdo\\s*\\|\\w+\\|(.*?)^\\s*end\\b", Pattern.MULTILINE | Pattern.DOTALL);
     private static final Pattern COLUMN = Pattern.compile("^\\s*t\\.(\\w+)\\s+[\"':](\\w+)[\"']?(.*)$", Pattern.MULTILINE);
+    private static final Pattern INDEX = Pattern.compile("^\\s*t\\.index\\s+(\\[[^\\]]*]|[\"':]\\w+[\"']?)(.*)$", Pattern.MULTILINE);
+    private static final Pattern NAME = Pattern.compile("[\"':](\\w+)");
     private static final Pattern PRIMARY_KEY = Pattern.compile("primary_key:\\s*(?:\\[([^\\]]+)]|[\"':](\\w+))");
     private static final Pattern FOREIGN_KEY = Pattern.compile(
         "^\\s*add_foreign_key\\s+[\"':]([\\w.]+)[\"']?,\\s*[\"':]([\\w.]+)[\"']?(?:.*column:\\s*[\"':](\\w+))?", Pattern.MULTILINE);
@@ -115,6 +117,8 @@ public class RailsSchemaScanner extends AbstractSourceScanner {
         }
         COLUMN.matcher(body).results().filter(column -> !NO_COLUMNS.contains(column.group(1))).forEach(column ->
             fields.add(new DataEntity.Field(column.group(2), column.group(1), !column.group(3).contains("null: false"), null)));
+        INDEX.matcher(body).results().forEach(index -> findings.index(table, NAME.matcher(index.group(1)).results().map(name -> name.group(1)).toList(),
+            index.group(2).contains("unique: true")));
         findings.table(table, table, "table", fields, primaryKey, "Rails table");
     }
 

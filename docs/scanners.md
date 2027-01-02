@@ -39,14 +39,14 @@ What is read today:
 
 | Language | Services | Endpoints | Data entities | Messages | Calls to other services |
 |----------|----------|-----------|---------------|----------|-------------------------|
-| Java | yes | Spring, JAX-RS, Micronaut, gRPC | JPA, MongoDB | Kafka, RabbitMQ | yes |
+| Java | yes | Spring, JAX-RS, Micronaut, gRPC | JPA, Spring Data MongoDB | Kafka, RabbitMQ | yes |
 | Kotlin | yes | Spring, Micronaut | JPA | no | no |
-| C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework | Kafka, event bus | .NET Aspire, and URLs with the name of a service |
-| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs, MongoDB | no | URLs with the name of a service |
-| Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy | Celery, Faust | URLs with the name of a service |
+| C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework with migrations, MongoDB driver | Kafka, event bus | .NET Aspire, and URLs with the name of a service |
+| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | GORM, XORM, sqlx, ent, MongoDB driver | no | URLs with the name of a service |
+| Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy, SQLModel, Alembic, Peewee, Tortoise, MongoEngine, Beanie, PyMongo | Celery, Faust | URLs with the name of a service |
 | PHP | yes | Laravel, Symfony | Eloquent, Doctrine, Laravel migrations | no | URLs with the name of a service |
 | Ruby | yes | Rails | Rails schema and models | Sidekiq | URLs with the name of a service |
-| JavaScript, TypeScript | yes | Express, NestJS, Next.js | Prisma, TypeORM, MikroORM, Drizzle, Mongoose for NestJS, MongoDB driver | no | URLs with the name of a service |
+| JavaScript, TypeScript | yes | Express, NestJS, Next.js | Prisma, TypeORM, MikroORM, Drizzle, Sequelize, Knex, Mongoose, MongoDB driver | no | URLs with the name of a service |
 | Rust | yes | Actix Web, Axum, Rocket | Diesel | no | URLs with the name of a service |
 | Elixir | yes | Phoenix | Ecto | no | URLs with the name of a service |
 | Swift, Scala, Dart and others | no | no | no | no | no |
@@ -55,6 +55,11 @@ Settings in Docker Compose, Kubernetes, `.env` files, `ENV` lines of a Dockerfil
 for every language. So do defaults in code, such as `process.env.CART_HOST || 'cart'`.
 
 Liquibase changelogs in XML, YAML and JSON are read for every language, as are SQL migrations.
+
+Every table and collection has its columns, primary key, unique keys and other indexes, references, and the file that defines it (`source`).
+Documents inside documents, owned types and embeddable classes are fields with `fields` of their own. MongoDB collections without a schema have
+the fields that the code writes or searches. Entity Framework keeps a snapshot of the database next to its migrations, which goes before the
+classes, because it also has the tables of libraries such as ASP.NET Core Identity.
 
 [ADR-030](adrs/030-routes-and-blind-spots.md) and [ADR-031](adrs/031-measure-with-open-source-systems.md) explain the choices. The
 [benchmark](https://github.com/emilholmegaard/doc-architect/tree/main/benchmark) measures the result with twelve open source systems.
@@ -84,7 +89,7 @@ Packages are named `module:package`, for example `backend:app/core`, where the m
 ## What runs
 
 The [C4 diagrams](architecture-overview.md#c4-diagrams) show what runs when the system is deployed. Each technology has a scanner that finds its
-services and apps, and three more read Docker Compose files, Kubernetes manifests and .NET Aspire hosts. All of them report the same kind of facts.
+services and apps, and four more read Docker Compose files, Kubernetes manifests, Terraform files and .NET Aspire hosts. All of them report the same kind of facts.
 DocArchitect then connects the services, so a call from a .NET service to a Java service is found like any other.
 To support another technology, add a scanner that extends `AbstractServiceScanner`.
 [ADR-029](adrs/029-deployment-model.md) explains the choices.
@@ -92,7 +97,7 @@ To support another technology, add a scanner that extends `AbstractServiceScanne
 A foreign key is shown once, from the table that has it, also if the code describes it from both sides. If migrations and code have the
 same tables, the migrations decide.
 
-If you choose groups, include `deployment` to read Docker Compose files and Kubernetes manifests.
+If you choose groups, include `deployment` to read Docker Compose files, Kubernetes manifests and Terraform files.
 
 ### Laravel
 
@@ -130,6 +135,24 @@ Most Laravel projects have no Docker Compose file or manifest, so their configur
   name of the workload does: only settings that it reads count. Without that code, the ConfigMap is skipped.
 - Only `stringData` of Secrets is read, and only to find host names. No values are written to the output.
 - Helm templates are skipped, because they aren't valid YAML. Save the output of `helm template` in the project to include it.
+
+### Terraform
+
+Files of Terraform and OpenTofu are read, for AWS, Azure and Google Cloud.
+
+| What is read | What it is used for |
+|--------------|---------------------|
+| Databases, caches, queues, topics, storage, and modules of the Terraform registry that create them | Databases and brokers, with the product |
+| Amazon ECS, App Runner and Lambda, Google Cloud Run and Functions, Azure Container Apps, App Service and Functions, Kubernetes workloads | What runs. The code of a function is found if it is in the project |
+| Settings of a service, through variables, outputs, local modules, secrets and parameters | Connections, if a setting has the address of a database, queue or other service |
+| Event source mappings, subscriptions and triggers | Connections between a queue and the code that reads it |
+| Load balancers, ingress settings and public access | What users can reach |
+
+- Nothing is run and no cloud is contacted. Values that are only known there are left out, such as the environment in `${var.env}-orders`.
+- Access rights don't count as a connection, because they are often wider than what the code uses.
+- The same resource for several environments is shown once. If a Compose file or manifest has the same kind of database, and each has only one,
+  it is shown once too.
+- Logs, the state of Terraform, resources of build pipelines, and queues for failed messages are left out. So are directories with tests and examples.
 
 ## Settings
 
@@ -184,6 +207,9 @@ Group: `python`
 | `fastapi-rest` | FastAPI REST Scanner | 50 |
 | `flask-rest` | Flask REST Scanner | 51 |
 | `sqlalchemy-entities` | SQLAlchemy Entity Scanner | 60 |
+| `alembic-migration` | Alembic Migration Scanner | 61 |
+| `python-models` | Python Model Scanner | 55 |
+| `pymongo` | PyMongo Scanner | 55 |
 | `celery-tasks` | Celery Task Scanner | 50 |
 | `faust-streaming` | Faust Stream Processing Scanner | 65 |
 
@@ -201,6 +227,7 @@ Group: `dotnet`
 | `dotnet-solution` | .NET Solution Scanner | 12 |
 | `aspnetcore-rest` | ASP.NET Core API Scanner | 50 |
 | `entity-framework` | Entity Framework Scanner | 60 |
+| `dotnet-mongodb` | C# MongoDB Scanner | 55 |
 | `grpc-service-dotnet` | gRPC Service Implementation Scanner (.NET) | 55 |
 | `dotnet-kafka-messaging` | Kafka Message Flow Scanner (.NET) | 70 |
 | `dotnet-event-bus` | .NET Event Bus Scanner | 70 |
@@ -218,6 +245,7 @@ Group: `go`
 | `go-http-router` | Go HTTP Router Scanner | 50 |
 | `go-struct` | Go Struct Scanner | 60 |
 | `go-mongodb` | Go MongoDB Scanner | 55 |
+| `ent-schema` | Ent Schema Scanner | 55 |
 | `grpc-service-go` | gRPC Service Implementation Scanner (Go) | 55 |
 
 ### Ruby
@@ -264,6 +292,9 @@ Group: `javascript`
 | `nextjs-api` | Next.js API Scanner | 55 |
 | `prisma-schema` | Prisma Schema Scanner | 55 |
 | `typescript-entities` | TypeScript Entity Scanner | 55 |
+| `mongoose` | Mongoose Scanner | 55 |
+| `sequelize` | Sequelize Scanner | 55 |
+| `knex-migration` | Knex Migration Scanner | 61 |
 | `mongodb-collections` | MongoDB Collection Scanner | 55 |
 
 ### Rust
@@ -325,4 +356,5 @@ Group: `deployment`
 |----|---------|----------|
 | `docker` | Docker Scanner | 90 |
 | `kubernetes` | Kubernetes Scanner | 91 |
+| `terraform` | Terraform Scanner | 92 |
 | `dotnet-aspire` | .NET Aspire Scanner | 90 |

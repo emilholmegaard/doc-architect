@@ -8,10 +8,13 @@ import org.slf4j.LoggerFactory;
 
 import com.docarchitect.core.config.ProjectConfig;
 import com.docarchitect.core.model.ArchitectureModel;
+import com.docarchitect.core.export.ModelJson;
+import com.docarchitect.core.renderer.GeneratedFile;
 import com.docarchitect.core.renderer.GeneratedOutput;
 import com.docarchitect.core.util.BlindSpots;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.Callable;
 
 /**
@@ -72,6 +75,12 @@ public class ScanCommand implements Callable<Integer> {
     )
     private Path outputDir;
 
+    @Option(
+        names = {"--code"},
+        description = "Also write code.json with the classes, their members and how they use each other (C4 level 4)"
+    )
+    private boolean code;
+
     @Override
     public Integer call() {
         try {
@@ -96,6 +105,10 @@ public class ScanCommand implements Callable<Integer> {
             GeneratedOutput output = writer.createFiles(model, DocumentationWriter.enabledGenerators(config));
             Path directory = outputDirectory(config);
             DocumentationWriter.write(output, directory);
+            if (code) {
+                DocumentationWriter.write(new GeneratedOutput(List.of(new GeneratedFile("code.json",
+                    ModelJson.writeCode(scanner.code(config, model.deployment())), "application/json"))), directory);
+            }
             System.out.println("✓ Wrote " + output.files().size() + " files to: " + directory);
             System.out.println();
             System.out.println("✓ Scan complete");

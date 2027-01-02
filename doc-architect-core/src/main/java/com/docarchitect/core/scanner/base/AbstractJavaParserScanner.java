@@ -114,6 +114,17 @@ public abstract class AbstractJavaParserScanner extends AbstractScanner {
         }
 
         // Layer 2: Parse with error handling
+        return parseAnyJavaFile(file);
+    }
+
+    /**
+     * Parses a Java file without the pre-filter, such as a class that a field of an entity has.
+     *
+     * @param file path to Java source file
+     * @return the parsed file, or empty if it has errors
+     * @throws IOException if the file can't be read
+     */
+    protected Optional<CompilationUnit> parseAnyJavaFile(Path file) throws IOException {
         String content = readFileContent(file);
         com.github.javaparser.ParseResult<CompilationUnit> result = javaParser.parse(content);
 

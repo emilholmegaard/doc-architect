@@ -17,6 +17,7 @@ import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScanStatistics;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.base.AbstractJavaParserScanner;
 import com.docarchitect.core.scanner.base.FallbackParsingStrategy;
 import com.docarchitect.core.scanner.base.RegexPatterns;
@@ -162,6 +163,7 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
         }
 
         int skippedFiles = 0;
+        JavaTypes types = new JavaTypes(javaFiles, this::parseQuietly);
 
         for (Path javaFile : javaFiles) {
             if (!shouldScanFile(javaFile)) {
@@ -174,14 +176,14 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
             // Use three-tier parsing with fallback
             FileParseResult<EntityResult> result = parseWithFallback(
                 javaFile,
-                cu -> extractEntitiesFromAST(cu),
+                cu -> extractEntitiesFromAST(cu, types, javaFile),
                 createFallbackStrategy(),
                 statsBuilder
             );
 
             if (result.isSuccess()) {
                 for (EntityResult entityResult : result.getData()) {
-                    dataEntities.add(entityResult.entity());
+                    dataEntities.add(entityResult.entity().withSource(AbstractPackageDependencyScanner.relativePath(context, javaFile)));
                     relationships.addAll(entityResult.relationships());
                 }
             }
@@ -217,7 +219,7 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
      * @param cu the parsed CompilationUnit
      * @return list of entity results (entity + relationships)
      */
-    private List<EntityResult> extractEntitiesFromAST(CompilationUnit cu) {
+    private List<EntityResult> extractEntitiesFromAST(CompilationUnit cu, JavaTypes types, Path file) {
         List<EntityResult> results = new ArrayList<>();
 
         cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
@@ -234,16 +236,24 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
             List<DataEntity.Field> fields = new ArrayList<>();
             List<Relationship> relationships = new ArrayList<>();
             String primaryKey = null;
+            List<DataEntity.Index> indexes = new ArrayList<>(JavaTypes.indexes(classDecl));
 
-            for (FieldDeclaration fieldDecl : classDecl.getFields()) {
+            for (FieldDeclaration fieldDecl : classDecl.getFields().stream().filter(JavaTypes::isStored).toList()) {
                 // Check for @DBRef relationship
                 if (hasAnnotation(fieldDecl, DBREF_ANNOTATION)) {
                     extractDbRefRelationship(fieldDecl, fullyQualifiedName, relationships);
+                    DataEntity.Field reference = extractField(fieldDecl);
+                    fields.add(new DataEntity.Field(reference.name(), "DBRef<" + reference.dataType() + ">", true, null));
                 } else {
                     // Regular field or embedded document
-                    DataEntity.Field field = extractField(fieldDecl);
-                    if (field != null) {
+                    DataEntity.Field read = extractField(fieldDecl);
+                    if (read != null) {
+                        DataEntity.Field field = new DataEntity.Field(read.name(), read.dataType(), read.nullable(), read.description(),
+                            types.inside(fieldDecl.getElementType().asString(), file, type -> true, this::extractField));
                         fields.add(field);
+                        if (fieldDecl.isAnnotationPresent("Indexed")) {
+                            indexes.add(new DataEntity.Index(List.of(field.name()), JavaTypes.isTrue(fieldDecl, "Indexed", "unique")));
+                        }
                         if (hasAnnotation(fieldDecl, ID_ANNOTATION) && primaryKey == null) {
                             primaryKey = field.name();
                         }
@@ -257,7 +267,9 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
                 DATA_ENTITY_TYPE_COLLECTION,
                 fields,
                 primaryKey,
-                description
+                description,
+                indexes.stream().distinct().toList(),
+                null
             );
 
             results.add(new EntityResult(entity, relationships));
@@ -300,7 +312,7 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
             if (collectionMatcher.find()) {
                 collectionName = collectionMatcher.group(1);
             } else {
-                collectionName = toSnakeCase(className);
+                collectionName = collectionName(className);
             }
 
             // Extract basic fields using shared field pattern
@@ -352,59 +364,13 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
         };
     }
 
-    /**
-     * @deprecated Use {@link #extractEntitiesFromAST(CompilationUnit)} instead
-     */
-    @Deprecated
-    private void parseMongoDocuments(Path javaFile, List<DataEntity> dataEntities, List<Relationship> relationships) throws IOException {
-        Optional<CompilationUnit> cuOpt = parseJavaFile(javaFile);
-        if (cuOpt.isEmpty()) {
-            return;
+    private Optional<CompilationUnit> parseQuietly(Path file) {
+        try {
+            return parseAnyJavaFile(file);
+        } catch (IOException e) {
+            log.debug("Failed to read {}: {}", file, e.getMessage());
+            return Optional.empty();
         }
-
-        CompilationUnit cu = cuOpt.get();
-        cu.findAll(ClassOrInterfaceDeclaration.class).forEach(classDecl -> {
-            if (!hasAnnotation(classDecl, DOCUMENT_ANNOTATION)) {
-                return;
-            }
-
-            String className = classDecl.getNameAsString();
-            String packageName = getPackageName(cu);
-            String fullyQualifiedName = packageName.isEmpty() ? className : packageName + "." + className;
-            String collectionName = extractCollectionName(classDecl, className);
-            String description = DOCUMENT_DESCRIPTION_PREFIX + className;
-
-            List<DataEntity.Field> fields = new ArrayList<>();
-            String primaryKey = null;
-
-            for (FieldDeclaration fieldDecl : classDecl.getFields()) {
-                // Check for @DBRef relationship
-                if (hasAnnotation(fieldDecl, DBREF_ANNOTATION)) {
-                    extractDbRefRelationship(fieldDecl, fullyQualifiedName, relationships);
-                } else {
-                    // Regular field or embedded document
-                    DataEntity.Field field = extractField(fieldDecl);
-                    if (field != null) {
-                        fields.add(field);
-                        if (hasAnnotation(fieldDecl, ID_ANNOTATION) && primaryKey == null) {
-                            primaryKey = field.name();
-                        }
-                    }
-                }
-            }
-
-            DataEntity entity = new DataEntity(
-                fullyQualifiedName,
-                collectionName,
-                DATA_ENTITY_TYPE_COLLECTION,
-                fields,
-                primaryKey,
-                description
-            );
-
-            dataEntities.add(entity);
-            log.debug("Found MongoDB document: {} -> collection: {}", fullyQualifiedName, collectionName);
-        });
     }
 
     /**
@@ -429,7 +395,7 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
                 .filter(pair -> COLLECTION_ATTRIBUTE.equals(pair.getNameAsString()))
                 .findFirst()
                 .map(pair -> cleanStringLiteral(pair.getValue().toString())))
-            .orElse(toSnakeCase(className));
+            .orElse(collectionName(className));
     }
 
     /**
@@ -499,5 +465,10 @@ public class MongoDbScanner extends AbstractJavaParserScanner {
 
         relationships.add(relationship);
         log.debug("Found @DBRef relationship: {} --[DBRef]--> {}", sourceEntity, targetEntity);
+    }
+
+    /** Spring Data names a collection after the class: {@code customerOrder} for {@code CustomerOrder}. */
+    private static String collectionName(String className) {
+        return Character.toLowerCase(className.charAt(0)) + className.substring(1);
     }
 }

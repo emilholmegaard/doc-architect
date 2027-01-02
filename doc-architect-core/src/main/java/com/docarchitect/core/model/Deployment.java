@@ -12,8 +12,9 @@ import java.util.List;
  * @param containers everything that runs, including external systems ({@link ComponentType#EXTERNAL})
  * @param relationships how the containers use each other. The IDs are those of the containers. Messages go from the
  *     service to the broker, also if the service receives them ({@link RelationshipType#SUBSCRIBES})
+ * @param traces where the relationships were found
  */
-public record Deployment(List<Component> containers, List<Relationship> relationships) {
+public record Deployment(List<Component> containers, List<Relationship> relationships, List<Trace> traces) {
 
     /** Metadata key of the file that declares the container. */
     public static final String SOURCE = "source";
@@ -28,6 +29,17 @@ public record Deployment(List<Component> containers, List<Relationship> relation
     public Deployment {
         containers = containers == null ? List.of() : List.copyOf(containers);
         relationships = relationships == null ? List.of() : List.copyOf(relationships);
+        traces = traces == null ? List.of() : List.copyOf(traces);
+    }
+
+    /**
+     * Creates a deployment without traces.
+     *
+     * @param containers what runs
+     * @param relationships how they use each other
+     */
+    public Deployment(List<Component> containers, List<Relationship> relationships) {
+        this(containers, relationships, List.of());
     }
 
     /**
