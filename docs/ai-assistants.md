@@ -94,6 +94,26 @@ conversation. The project is scanned at the first question, and again when files
 
 The server uses `docarchitect.yaml` if the project has one.
 
+## Findings of other tools
+
+The server can also answer for other tools, such as security scanners. The assistant then needs only one server. Save
+their findings in one directory, with one JSON file for each tool, and add the directory to `docarchitect.yaml`:
+
+```yaml
+findings:
+  directory: analysis/findings
+```
+
+Or use the option `--findings`, for example if the findings aren't in the project. The server then has two more tools:
+
+| Tool | Answer |
+|------|--------|
+| `findings_overview` | What each tool found, with the number of findings for each severity |
+| `search_findings` | Findings of all tools, the most severe first, with the files that show them |
+
+The files have the format of [sokrates-skills](https://github.com/zeljkoobrenovic/sokrates-skills), so
+[Sokrates](https://sokrates.dev) can show the same files in its report. DocArchitect only reads them, and doesn't run the tools.
+
 ## Limits
 
 - The scan can miss things, so an assistant shouldn't treat an empty answer as proof. See the

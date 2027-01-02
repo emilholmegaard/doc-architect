@@ -40,6 +40,8 @@ DocArchitect isn't a hosted service, and there is no plan to make it one.
 - The project is scanned when it is needed. The model stays in memory until a file changes.
 - `check_changes`, and `diff --base`, compare with the commit where the branch left the main branch. The files of that commit
   are read with JGit, so there is no saved baseline, as in [ADR-023](023-architecture-comparison.md).
+- The server also answers for other tools, so an assistant needs one server and not one for each tool. It reads their findings
+  from a directory in a common format. It doesn't start the tools, because that would need Docker inside the container.
 - The protocol comes from the official Java SDK, without a web framework.
 - A Claude Code plugin in `claude-plugin/` starts the server, and adds a skill and an optional check when Claude finishes.
   The repository is its own plugin marketplace.

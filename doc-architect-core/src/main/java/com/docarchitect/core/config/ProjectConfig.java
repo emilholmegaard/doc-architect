@@ -42,6 +42,7 @@ import java.util.Locale;
  * @param scanners scanner configuration
  * @param generators generator configuration
  * @param output output configuration
+ * @param findings where the findings of other tools are, or null
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ProjectConfig(
@@ -49,8 +50,31 @@ public record ProjectConfig(
     @JsonProperty("repositories") List<RepositoryConfig> repositories,
     @JsonProperty("scanners") ScannerConfig scanners,
     @JsonProperty("generators") GeneratorConfigSettings generators,
-    @JsonProperty("output") OutputConfig output
+    @JsonProperty("output") OutputConfig output,
+    @JsonProperty("findings") FindingsConfig findings
 ) {
+    /**
+     * Creates a configuration without findings of other tools.
+     *
+     * @param project project metadata
+     * @param repositories repository configurations
+     * @param scanners scanner configuration
+     * @param generators generator configuration
+     * @param output output configuration
+     */
+    public ProjectConfig(ProjectInfo project, List<RepositoryConfig> repositories, ScannerConfig scanners,
+                         GeneratorConfigSettings generators, OutputConfig output) {
+        this(project, repositories, scanners, generators, output, null);
+    }
+
+    /**
+     * Findings of other tools, which the MCP server can answer questions about.
+     *
+     * @param directory directory with one JSON file for each tool, relative to the project
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record FindingsConfig(@JsonProperty("directory") String directory) {}
+
     /**
      * Creates a default configuration with all scanners enabled in AUTO mode.
      *
