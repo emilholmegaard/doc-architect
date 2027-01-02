@@ -183,9 +183,10 @@ class ScannerArchitectureTest {
                 "..scanner.impl.go..",
                 "..scanner.impl.php..",
                 "..scanner.impl.ruby..",
-                "..scanner.impl.schema.."
+                "..scanner.impl.schema..",
+                "..scanner.impl.deployment.."
             )
-            .because("scanner implementations should be organized by technology (java, python, dotnet, javascript, go, php, ruby, schema)");
+            .because("scanner implementations should be organized by technology (java, python, dotnet, javascript, go, php, ruby, schema, deployment)");
 
         rule.check(scannerClasses);
     }

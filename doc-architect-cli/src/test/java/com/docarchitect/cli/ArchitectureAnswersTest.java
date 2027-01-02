@@ -38,7 +38,7 @@ class ArchitectureAnswersTest {
             List.of(new DataEntity("o", "orders", "table",
                 List.of(new DataEntity.Field("id", "BIGINT", false, null),
                     new DataEntity.Field("note", "TEXT", true, null)), "id", null)),
-            List.of(), null, null);
+            List.of(), null, null, null);
     }
 
     @Test
@@ -51,7 +51,7 @@ class ArchitectureAnswersTest {
 
     @Test
     void overview_ofEmptyModel_explainsWhatToCheck() {
-        ArchitectureModel empty = new ArchitectureModel("x", null, null, null, null, null, null, null, null, null, null, null);
+        ArchitectureModel empty = new ArchitectureModel("x", null, null, null, null, null, null, null, null, null, null, null, null);
         assertThat(new ArchitectureAnswers(empty).overview()).contains("Nothing was found");
     }
 

@@ -62,6 +62,9 @@ final class ArchitectureAnswers {
                 + "and that the project uses a supported technology.\n").toString();
         }
 
+        section(sb, "What runs", model.deployment().containers().stream().map(ArchitectureAnswers::describe).toList(), DEFAULT_LIMIT);
+        section(sb, "How it is connected", connections(), DEFAULT_LIMIT);
+
         Map<ComponentType, List<Component>> byType = model.components().stream()
             .collect(Collectors.groupingBy(Component::type, TreeMap::new, Collectors.toList()));
         byType.forEach((type, components) -> section(sb, "Components: " + type.name().toLowerCase(Locale.ROOT),
@@ -78,6 +81,18 @@ final class ArchitectureAnswers {
             .sorted(Comparator.comparing((Map.Entry<String, Set<String>> entry) -> -entry.getValue().size()))
             .map(entry -> entry.getKey() + " (used by " + entry.getValue().size() + ")").toList(), TOP_LIBRARIES);
         return sb.toString();
+    }
+
+    private List<String> connections() {
+        Map<String, String> containers = model.deployment().containers().stream()
+            .collect(Collectors.toMap(Component::id, Component::name, (first, second) -> first));
+        return model.deployment().relationships().stream().map(relationship -> {
+            String label = relationship.description() != null ? relationship.description() : relationship.technology();
+            return containers.getOrDefault(relationship.sourceId(), relationship.sourceId()) + " "
+                + relationship.type().name().toLowerCase(Locale.ROOT).replace('_', ' ') + " "
+                + containers.getOrDefault(relationship.targetId(), relationship.targetId())
+                + (label == null ? "" : " (" + label + ")");
+        }).toList();
     }
 
     private List<String> targets(Predicate<String> sources) {

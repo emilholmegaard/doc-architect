@@ -11,7 +11,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +22,6 @@ import com.docarchitect.core.generator.GeneratorConfig;
 import com.docarchitect.core.model.ApiEndpoint;
 import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.model.Component;
-import com.docarchitect.core.model.ComponentType;
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
@@ -86,12 +84,8 @@ public class MermaidGenerator implements DiagramGenerator {
     private static final String CODE_BLOCK_END = "```\n";
 
     // C4 model keywords
-    private static final String C4_CONTEXT = "C4Context";
-    private static final String C4_CONTAINER = "C4Container";
-    private static final String C4_COMPONENT = "C4Component";
 
     // Mermaid diagram types
-    private static final String GRAPH_LR = "graph LR\n";
     private static final String GRAPH_TB = "graph TB\n";
     private static final String SEQUENCE_DIAGRAM = "sequenceDiagram\n";
     private static final String ER_DIAGRAM = "erDiagram\n";
@@ -107,7 +101,6 @@ public class MermaidGenerator implements DiagramGenerator {
     private static final String GRAPHQL_TYPE_PREFIX = "graphql-";
 
     // Placeholder nodes for empty graphs
-    private static final String NO_COMPONENTS_NODE = "  A[No components found]\n";
     private static final String NO_MESSAGE_FLOWS_NODE = "  A[No message flows found]\n";
     private static final String NO_API_ENDPOINTS_NODE = "  participant Client\n  participant System\n  Note over Client,System: No API endpoints found\n";
 
@@ -153,9 +146,9 @@ public class MermaidGenerator implements DiagramGenerator {
         log.debug("Generating Mermaid diagram for type: {}", type);
 
         String content = switch (type) {
-            case C4_CONTEXT -> generateC4Context(model, config);
-            case C4_CONTAINER -> generateC4Container(model, config);
-            case C4_COMPONENT -> generateC4Component(model, config);
+            case C4_CONTEXT -> C4Diagram.context(model, FlowSettings.from(config));
+            case C4_CONTAINER -> C4Diagram.containers(model, FlowSettings.from(config));
+            case C4_COMPONENT -> C4Diagram.components(model, FlowSettings.from(config));
             case DEPENDENCY_GRAPH -> DependencyDiagram.create(model);
             case PACKAGE_DEPENDENCIES -> PackageDiagram.create(model);
             case ER_DIAGRAM -> generateErDiagram(model, config);
@@ -168,280 +161,6 @@ public class MermaidGenerator implements DiagramGenerator {
         log.info("Generated Mermaid diagram: {}", diagramName);
 
         return new GeneratedDiagram(diagramName, content, getFileExtension());
-    }
-
-    /**
-     * Generates a C4 Context diagram showing system-level components.
-     *
-     * <p>The Context diagram provides a high-level view of the system showing
-     * major components and their relationships. It focuses on SERVICE and MODULE
-     * component types to represent the system boundary.
-     *
-     * @param model the architecture model containing components and relationships
-     * @param config generator configuration controlling diagram scope
-     * @return Markdown-formatted Mermaid diagram
-     */
-    private String generateC4Context(ArchitectureModel model, GeneratorConfig config) {
-        StringBuilder sb = new StringBuilder();
-        appendDiagramHeader(sb, "C4 Context Diagram", C4_CONTEXT, "System Context Diagram for " + model.projectName());
-
-        if (model.components().isEmpty()) {
-            appendPlaceholder(sb, "System", "No components found");
-        } else {
-            List<Component> systems = filterSystemComponents(model, config);
-            appendC4Components(sb, systems, "System");
-            appendC4Relationships(sb, relationshipsBetween(systems, model.relationships()));
-        }
-
-        appendDiagramFooter(sb);
-        return sb.toString();
-    }
-
-    /**
-     * Filters components to include only system-level components.
-     *
-     * @param model the architecture model
-     * @param config generator configuration
-     * @return list of SERVICE or MODULE components
-     */
-    private List<Component> filterSystemComponents(ArchitectureModel model, GeneratorConfig config) {
-        return model.components().stream()
-            .filter(c -> c.type() == ComponentType.SERVICE || c.type() == ComponentType.MODULE)
-            .limit(config.includeExternal() ? Integer.MAX_VALUE : 20)
-            .toList();
-    }
-
-    /**
-     * Appends C4 component definitions to the diagram.
-     *
-     * @param sb the string builder
-     * @param components list of components to render
-     * @param elementType C4 element type (System, Container, Component)
-     */
-    private void appendC4Components(StringBuilder sb, List<Component> components, String elementType) {
-        for (Component comp : components) {
-            String desc = getComponentDescription(comp);
-            sb.append("  ").append(elementType).append("(").append(sanitizeId(comp.id())).append(", \"")
-                .append(escape(comp.name())).append("\", \"")
-                .append(escape(desc)).append("\")\n");
-        }
-        sb.append(MARKDOWN_NEWLINE);
-    }
-
-    /**
-     * Keeps relationships where both ends are in the diagram. Mermaid can't render the others.
-     *
-     * @param components components in the diagram
-     * @param relationships all relationships
-     * @return relationships that can be rendered
-     */
-    private List<Relationship> relationshipsBetween(List<Component> components, List<Relationship> relationships) {
-        Set<String> ids = components.stream().map(Component::id).collect(Collectors.toSet());
-        return relationships.stream()
-            .filter(rel -> ids.contains(rel.sourceId()) && ids.contains(rel.targetId()))
-            .toList();
-    }
-
-    /**
-     * Appends external systems that send REST events to components in the diagram.
-     *
-     * @param sb the string builder
-     * @param model the architecture model
-     */
-    private void appendC4ExternalCallers(StringBuilder sb, ArchitectureModel model, FlowSettings settings) {
-        Set<String> ids = model.components().stream().map(Component::id).collect(Collectors.toSet());
-        Set<String> addedNodes = new HashSet<>();
-        for (MessageFlow flow : settings.select(model.messageFlows())) {
-            if (RestFlows.isRestEvent(flow) && ids.contains(flow.subscriberComponentId())) {
-                String caller = settings.callerName(flow);
-                String callerId = EXTERNAL_ID_PREFIX + sanitizeId(caller);
-                if (addedNodes.add(callerId)) {
-                    sb.append("  System_Ext(").append(callerId).append(", \"").append(escape(caller)).append("\")\n");
-                }
-                sb.append("  Rel(").append(callerId).append(", ").append(sanitizeId(flow.subscriberComponentId()))
-                    .append(", \"").append(escape(flow.topic())).append("\", \"HTTP\")\n");
-            }
-        }
-    }
-
-    /**
-     * Gets the description for a component, falling back to technology if needed.
-     *
-     * @param comp the component
-     * @return description or technology, or empty string
-     */
-    private String getComponentDescription(Component comp) {
-        if (comp.description() != null) {
-            return comp.description();
-        }
-        return comp.technology() != null ? comp.technology() : "";
-    }
-
-    /**
-     * Appends C4 relationships to the diagram.
-     *
-     * @param sb the string builder
-     * @param relationships list of relationships to render
-     */
-    private void appendC4Relationships(StringBuilder sb, List<Relationship> relationships) {
-        for (Relationship rel : relationships) {
-            String tech = rel.technology() != null ? rel.technology() : "";
-            sb.append("  Rel(").append(sanitizeId(rel.sourceId())).append(", ")
-                .append(sanitizeId(rel.targetId())).append(", \"")
-                .append(escape(rel.type().toString())).append("\", \"")
-                .append(escape(tech)).append("\")\n");
-        }
-    }
-
-    /**
-     * Appends diagram header with title and Mermaid code block.
-     *
-     * @param sb the string builder
-     * @param title the diagram title
-     * @param diagramType the Mermaid diagram type keyword
-     * @param subtitle optional subtitle text
-     */
-    private void appendDiagramHeader(StringBuilder sb, String title, String diagramType, String subtitle) {
-        sb.append(MARKDOWN_HEADER_PREFIX).append(title).append(MARKDOWN_NEWLINE.repeat(2));
-        sb.append(CODE_BLOCK_START);
-        sb.append(diagramType).append(MARKDOWN_NEWLINE);
-        if (subtitle != null && !subtitle.isEmpty()) {
-            sb.append("  title ").append(subtitle).append(MARKDOWN_NEWLINE.repeat(2));
-        }
-    }
-
-    /**
-     * Appends a placeholder element for empty diagrams.
-     *
-     * @param sb the string builder
-     * @param elementType the C4 element type
-     * @param message the placeholder message
-     */
-    private void appendPlaceholder(StringBuilder sb, String elementType, String message) {
-        sb.append("  ").append(elementType).append("(placeholder, \"").append(message).append("\", \"\")\n");
-    }
-
-    /**
-     * Appends diagram footer (closing code block).
-     *
-     * @param sb the string builder
-     */
-    private void appendDiagramFooter(StringBuilder sb) {
-        sb.append(CODE_BLOCK_END);
-    }
-
-    /**
-     * Generates a C4 Container diagram showing internal components.
-     *
-     * <p>The Container diagram shows all components within the system boundary,
-     * including their technologies and relationships. This provides more detail
-     * than the Context diagram.
-     *
-     * @param model the architecture model containing components and relationships
-     * @param config generator configuration controlling diagram scope
-     * @return Markdown-formatted Mermaid diagram
-     */
-    private String generateC4Container(ArchitectureModel model, GeneratorConfig config) {
-        StringBuilder sb = new StringBuilder();
-        appendDiagramHeader(sb, "C4 Container Diagram", C4_CONTAINER, "Container Diagram for " + model.projectName());
-
-        if (model.components().isEmpty()) {
-            appendC4PlaceholderWithTech(sb, "Container", "No components found");
-        } else {
-            appendC4ContainerComponents(sb, model.components());
-            appendC4Relationships(sb, relationshipsBetween(model.components(), model.relationships()));
-            appendC4ExternalCallers(sb, model, FlowSettings.from(config));
-        }
-
-        appendDiagramFooter(sb);
-        return sb.toString();
-    }
-
-    /**
-     * Appends C4 Container component definitions with technology information.
-     *
-     * @param sb the string builder
-     * @param components list of components to render
-     */
-    private void appendC4ContainerComponents(StringBuilder sb, List<Component> components) {
-        for (Component comp : components) {
-            String tech = comp.technology() != null ? comp.technology() : "";
-            String desc = comp.description() != null ? comp.description() : "";
-            sb.append("  Container(").append(sanitizeId(comp.id())).append(", \"")
-                .append(escape(comp.name())).append("\", \"")
-                .append(escape(tech)).append("\", \"")
-                .append(escape(desc)).append("\")\n");
-        }
-        sb.append(MARKDOWN_NEWLINE);
-    }
-
-    /**
-     * Appends a placeholder element with technology field for empty diagrams.
-     *
-     * @param sb the string builder
-     * @param elementType the C4 element type
-     * @param message the placeholder message
-     */
-    private void appendC4PlaceholderWithTech(StringBuilder sb, String elementType, String message) {
-        sb.append("  ").append(elementType).append("(placeholder, \"").append(message).append("\", \"\", \"\")\n");
-    }
-
-    /**
-     * Generates a C4 Component diagram showing component-level details.
-     *
-     * <p>The Component diagram provides the most detailed view, showing individual
-     * components with their types, technologies, and detailed relationships.
-     *
-     * @param model the architecture model containing components and relationships
-     * @param config generator configuration (currently unused for component diagrams)
-     * @return Markdown-formatted Mermaid diagram
-     */
-    private String generateC4Component(ArchitectureModel model, GeneratorConfig config) {
-        StringBuilder sb = new StringBuilder();
-        appendDiagramHeader(sb, "C4 Component Diagram", C4_COMPONENT, "Component Diagram for " + model.projectName());
-
-        if (model.components().isEmpty()) {
-            appendC4PlaceholderWithTech(sb, "Component", "No components found");
-        } else {
-            appendC4ComponentDetails(sb, model.components());
-            appendC4ComponentRelationships(sb, relationshipsBetween(model.components(), model.relationships()));
-        }
-
-        appendDiagramFooter(sb);
-        return sb.toString();
-    }
-
-    /**
-     * Appends C4 Component definitions with technology and type information.
-     *
-     * @param sb the string builder
-     * @param components list of components to render
-     */
-    private void appendC4ComponentDetails(StringBuilder sb, List<Component> components) {
-        for (Component comp : components) {
-            String tech = comp.technology() != null ? comp.technology() : "";
-            String desc = comp.description() != null ? comp.description() : comp.type().toString();
-            sb.append("  Component(").append(sanitizeId(comp.id())).append(", \"")
-                .append(escape(comp.name())).append("\", \"")
-                .append(escape(tech)).append("\", \"")
-                .append(escape(desc)).append("\")\n");
-        }
-        sb.append(MARKDOWN_NEWLINE);
-    }
-
-    /**
-     * Appends C4 Component relationships with descriptions.
-     *
-     * @param sb the string builder
-     * @param relationships list of relationships to render
-     */
-    private void appendC4ComponentRelationships(StringBuilder sb, List<Relationship> relationships) {
-        for (Relationship rel : relationships) {
-            String desc = rel.description() != null ? rel.description() : rel.type().toString();
-            sb.append("  Rel(").append(sanitizeId(rel.sourceId())).append(", ")
-                .append(sanitizeId(rel.targetId())).append(", \"")
-                .append(escape(desc)).append("\")\n");
-        }
     }
 
     /**

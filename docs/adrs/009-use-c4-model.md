@@ -50,7 +50,7 @@ Adopting the C4 model will change how we document our architecture. We will need
 ---
 ## Implementation Notes
 
-_TBD_
+[ADR-029](029-deployment-model.md) describes how the diagrams are made.
 
 ---
 ## Compliance

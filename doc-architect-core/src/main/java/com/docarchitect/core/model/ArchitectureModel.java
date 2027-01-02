@@ -23,6 +23,7 @@ import java.util.Objects;
  * @param messageFlows message flows between components
  * @param dataEntities data entities (tables, collections, etc.)
  * @param apiSchemas types that API endpoints receive and return
+ * @param deployment what runs when the system is deployed
  * @param qualityReport overall scan quality metrics
  * @param scannerStatistics per-scanner execution statistics
  */
@@ -37,6 +38,7 @@ public record ArchitectureModel(
     List<MessageFlow> messageFlows,
     List<DataEntity> dataEntities,
     List<ApiSchema> apiSchemas,
+    Deployment deployment,
     ScanQualityReport qualityReport,
     Map<String, ScanStatistics> scannerStatistics
 ) {
@@ -69,6 +71,9 @@ public record ArchitectureModel(
         if (apiSchemas == null) {
             apiSchemas = List.of();
         }
+        if (deployment == null) {
+            deployment = Deployment.empty();
+        }
         if (dataEntities == null) {
             dataEntities = List.of();
         }
@@ -76,7 +81,7 @@ public record ArchitectureModel(
     }
 
     /**
-     * Creates a model without API schemas.
+     * Creates a model without API schemas and deployment.
      *
      * @param projectName name of the project
      * @param projectVersion version of the project
@@ -97,6 +102,6 @@ public record ArchitectureModel(
         Map<String, ScanStatistics> scannerStatistics
     ) {
         this(projectName, projectVersion, repositories, components, dependencies, relationships, apiEndpoints,
-            messageFlows, dataEntities, List.of(), qualityReport, scannerStatistics);
+            messageFlows, dataEntities, List.of(), null, qualityReport, scannerStatistics);
     }
 }

@@ -113,7 +113,7 @@ class ExportTest {
                 new ApiSchema("Line", "shop/Line.java", List.of(field("created", "Instant", false)), null),
                 new ApiSchema("Status", "shop/Status.java", null, List.of("OPEN", "CLOSED")),
                 new ApiSchema("User", "shop/User.java", List.of(field("name", "String", true)), null),
-                new ApiSchema("User", "auth/User.java", List.of(field("login", "String", true)), null)), null, null);
+                new ApiSchema("User", "auth/User.java", List.of(field("login", "String", true)), null)), null, null, null);
 
         JsonNode api3 = new ObjectMapper().readTree(
             OpenApiExporter.export(model, new OpenApiExporter.Info("Shop API", "3", "Orders"), true));

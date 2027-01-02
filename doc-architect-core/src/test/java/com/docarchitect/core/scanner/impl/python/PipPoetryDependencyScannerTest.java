@@ -1,5 +1,6 @@
 package com.docarchitect.core.scanner.impl.python;
 
+import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerTestBase;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * Functional tests for {@link PipPoetryDependencyScanner}.
@@ -42,6 +44,22 @@ class PipPoetryDependencyScannerTest extends ScannerTestBase {
         assertThat(result.dependencies())
             .extracting(Dependency::artifactId)
             .contains("Django", "requests", "pytest", "black");
+    }
+
+    @Test
+    void scan_withSeveralServices_keepsTheirDependenciesApart() throws IOException {
+        createFile("requirements.txt", "ruff==0.9");
+        createFile("orders/requirements/base.txt", "ignored");
+        createFile("orders/requirements/requirements.txt", "flask\nkafka-python ; python_version > '3'");
+        createFile("billing/requirements.txt", "fastapi>=0.1");
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.components()).extracting(Component::name)
+            .containsExactlyInAnyOrder(tempDir.getFileName().toString(), "orders", "billing");
+        String orders = result.components().stream().filter(c -> c.name().equals("orders")).findFirst().orElseThrow().id();
+        assertThat(result.dependencies()).filteredOn(dependency -> dependency.sourceComponentId().equals(orders))
+            .extracting(Dependency::artifactId, Dependency::version).containsExactly(tuple("flask", "*"), tuple("kafka-python", "*"));
     }
 
     @Test

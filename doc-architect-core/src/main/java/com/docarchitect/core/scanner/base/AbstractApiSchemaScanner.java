@@ -142,7 +142,7 @@ public abstract class AbstractApiSchemaScanner extends AbstractScanner {
         }
         log.info("Found {} API schemas in {} files", schemas.size(), sources.paths().size());
         return new ScanResult(getId(), true, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-            List.copyOf(schemas.values()), List.of(), List.of(), statistics.build());
+            List.copyOf(schemas.values()), null, List.of(), List.of(), statistics.build());
     }
 
     private Sources readSources(ScanContext context, ScanStatistics.Builder statistics) {

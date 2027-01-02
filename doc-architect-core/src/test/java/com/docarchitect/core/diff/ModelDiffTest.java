@@ -9,6 +9,7 @@ import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.ComponentType;
 import com.docarchitect.core.model.DataEntity;
+import com.docarchitect.core.model.Deployment;
 import com.docarchitect.core.model.DataEntity.Field;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
@@ -191,9 +192,35 @@ class ModelDiffTest {
             .extracting(ModelChange::severity).containsExactly(Severity.MINOR);
     }
 
+    private static ArchitectureModel deployed(Deployment deployment) {
+        return new ArchitectureModel("Shop", "1", null, List.of(new Component("a", "a", ComponentType.SERVICE, null, null, null, null)),
+            null, null, null, null, null, null, deployment, null, null);
+    }
+
+    @Test
+    void compare_withDeployments_reportsNewDatabasesAndCalls() {
+        Component orders = new Component("orders", "orders", ComponentType.SERVICE, null, "Spring Boot", null, null);
+        Component billing = new Component("billing", "billing", ComponentType.SERVICE, null, "ASP.NET Core", null, null);
+        Component database = new Component("db", "db", ComponentType.DATABASE, null, "PostgreSQL", null, null);
+        Deployment before = new Deployment(List.of(orders, billing), List.of());
+        Deployment after = new Deployment(List.of(orders, billing, database), List.of(
+            new Relationship("orders", "billing", RelationshipType.CALLS, null, "HTTP"),
+            new Relationship("orders", "db", RelationshipType.USES, null, null),
+            new Relationship("orders", "kafka", RelationshipType.PUBLISHES, "1 event", null)));
+
+        assertThat(ModelDiff.compare(deployed(before), deployed(after)))
+            .extracting(ModelChange::category, ModelChange::subject, ModelChange::severity)
+            .containsExactly(tuple("Container", "db (database)", Severity.SIGNIFICANT),
+                tuple("Container connection", "orders → billing", Severity.SIGNIFICANT),
+                tuple("Container connection", "orders → db", Severity.SIGNIFICANT));
+        assertThat(ModelDiff.compare(deployed(after), deployed(before))).extracting(ModelChange::severity)
+            .contains(Severity.BREAKING);
+        assertThat(ModelDiff.compare(deployed(null), deployed(after))).as("saved by an older version").isEmpty();
+    }
+
     private static ArchitectureModel apiTypes(ApiSchema... schemas) {
         return new ArchitectureModel("Shop", "1", List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-            List.of(schemas), null, null);
+            List.of(schemas), null, null, null);
     }
 
     @Test

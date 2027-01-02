@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
 final class DependencyDiagram {
 
     /** Mermaid 10 and 11 refuse diagrams with more than 500 edges. */
-    private static final int MAX_EDGES = 400;
+    static final int MAX_EDGES = 400;
     /** Libraries only fill a shortened diagram up to this number of edges, so it stays readable. */
     private static final int SHORTENED_EDGES = 150;
 

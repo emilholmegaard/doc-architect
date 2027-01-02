@@ -91,6 +91,11 @@ Plugin architecture using Java ServiceLoader for extensibility:
 - Event Streaming: Kafka, Kafka Streams, RabbitMQ, Celery, Faust, Sidekiq
 - Schema Detection: Avro
 
+#### Deployment Scanners
+
+- Docker Compose, Dockerfiles, .NET Aspire
+- Services and apps in Java, Kotlin, Python, .NET, Go, JavaScript, PHP and Ruby
+
 #### Structure Scanners
 
 - Spring components, Django apps, .NET projects
@@ -125,6 +130,24 @@ docs/architecture/
 ├── messaging/         # Kafka, event flow diagrams
 └── integration/       # Sokrates scope
 ```
+
+### C4 diagrams
+
+| Diagram | Shows |
+|---------|-------|
+| `overview/system-context.md` | Users, the system, and external systems such as payment providers |
+| `overview/container-diagram.md` | Services, apps, databases, caches and message brokers, and how they use each other |
+| `components/component-diagram.md` | The classes of each service, and the modules of the project that it uses |
+
+Docker Compose files and .NET Aspire hosts say best what runs. Without them, DocArchitect uses the frameworks and libraries in the code:
+a Spring Boot service with a PostgreSQL driver has a PostgreSQL database. Services are connected by what all languages have in
+common: host names and ports in configuration, HTTP clients in code, and topics of messages.
+
+Limits:
+
+- Kubernetes manifests, Helm charts and Terraform aren't read.
+- Addresses that are only known at run time can't be found.
+- Without a deployment file, each service with a database driver gets its own database, also if they share one.
 
 Mermaid refuses very large diagrams, so doc-architect shortens them. A dependency graph with more than 400 arrows keeps the relationships between components first, and then the libraries that most components use. A note under the diagram says what is missing and where to find it.
 

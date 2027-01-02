@@ -68,6 +68,26 @@ public final class ServiceDirectories {
             .toList();
     }
 
+    /**
+     * Returns the directory of the service that a file belongs to.
+     *
+     * @param file source file, absolute or relative to the project
+     * @return absolute directory
+     */
+    public Path directoryOf(Path file) {
+        return directory(file.toString());
+    }
+
+    /**
+     * Returns the name of the service in a directory.
+     *
+     * @param directory a directory from {@link #directoryOf(Path)}
+     * @return name of its component, or else of the directory
+     */
+    public String nameOf(Path directory) {
+        return name(directory);
+    }
+
     private Origin locate(Origin origin, Map<String, Set<Path>> directoriesByName) {
         if (origin == null) {
             return null;

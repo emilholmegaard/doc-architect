@@ -32,6 +32,7 @@ import java.util.regex.Pattern;
  * <p>This scanner detects service-to-service HTTP calls by analyzing:
  * <ul>
  *   <li>Spring Cloud Feign client declarations (@FeignClient)</li>
+ *   <li>Micronaut client declarations (@Client)</li>
  *   <li>RestTemplate invocations (getForObject, postForObject, etc.)</li>
  *   <li>WebClient invocations (get(), post(), etc.)</li>
  * </ul>
@@ -73,6 +74,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
     private static final Set<String> BUILD_TOOLS = Set.of("maven", "gradle");
 
     private static final String FEIGN_CLIENT_ANNOTATION = "FeignClient";
+    private static final String MICRONAUT_CLIENT_PACKAGE = "io.micronaut.http.client";
     private static final String NAME_ATTRIBUTE = "name";
     private static final String VALUE_ATTRIBUTE = "value";
     private static final String URL_ATTRIBUTE = "url";
@@ -186,7 +188,7 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
             boolean hasHttpClientPatterns =
                 hasFeignPatterns || hasRestTemplatePatterns || hasWebClientPatterns;
 
-            if (hasHttpClientPatterns) {
+            if (hasHttpClientPatterns || content.contains(MICRONAUT_CLIENT_PACKAGE)) {
                 log.debug("Including file with HTTP client patterns: {} (feign={}, restTemplate={}, webClient={})",
                     file.getFileName(), hasFeignPatterns, hasRestTemplatePatterns, hasWebClientPatterns);
                 return true;
@@ -300,6 +302,8 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
 
         // Find Feign client relationships
         extractFeignClientRelationships(cu, sourceComponentId, relationships, processedRelationships);
+
+        extractMicronautClientRelationships(cu, sourceComponentId, relationships, processedRelationships);
 
         // Find RestTemplate and WebClient relationships
         extractRestTemplateRelationships(cu, sourceComponentId, relationships, processedRelationships);
@@ -486,6 +490,39 @@ public class JavaHttpClientScanner extends AbstractJavaParserScanner {
                 );
 
                 log.debug("Found Feign client: {} -> {}", sourceComponentId, targetService);
+            }
+        }
+    }
+
+    /**
+     * Extracts calls from interfaces with Micronaut's {@code @Client(id = "service")} or {@code @Client("service")}.
+     *
+     * @param cu parsed file
+     * @param sourceComponentId component that makes the calls
+     * @param relationships list for the new relationships
+     * @param processedRelationships relationships that were already found
+     */
+    private void extractMicronautClientRelationships(
+            CompilationUnit cu,
+            String sourceComponentId,
+            List<Relationship> relationships,
+            Set<String> processedRelationships) {
+        if (cu.getImports().stream().noneMatch(name -> name.getNameAsString().startsWith(MICRONAUT_CLIENT_PACKAGE))) {
+            return;
+        }
+        for (ClassOrInterfaceDeclaration clazz : findClasses(cu)) {
+            if (!hasAnnotation(clazz, "Client")) {
+                continue;
+            }
+            String id = getAnnotationAttribute(clazz, "Client", "id");
+            String target = id != null && !id.isEmpty() ? id : getAnnotationAttribute(clazz, "Client", VALUE_ATTRIBUTE);
+            if (target == null) {
+                continue;
+            }
+            String service = target.startsWith("http") ? extractServiceNameFromUrl(target) : target.replaceAll("^/", "");
+            if (service != null && SERVICE_NAME_PATTERN.matcher(service).matches()) {
+                addRelationship(sourceComponentId, service, "Micronaut client call to " + service, "HTTP/Micronaut",
+                    relationships, processedRelationships);
             }
         }
     }

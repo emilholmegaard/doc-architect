@@ -134,7 +134,7 @@ public class GoModScanner extends AbstractRegexScanner {
      * Handles optional // indirect comment and pseudo-versions.
      */
     private static final Pattern REQUIRE_LINE_PATTERN = Pattern.compile(
-        "([\\w./-]+)\\s+(v[\\w.-]+)"
+        "([\\w./-]+)\\s+(v[\\w.-]+(?:\\+\\w+)?)([ \\t]*//[ \\t]*indirect)?"
     );
 
     @Override
@@ -268,7 +268,8 @@ public class GoModScanner extends AbstractRegexScanner {
         if (modulePath == null) {
             return UNKNOWN_MODULE;
         }
-        String[] parts = modulePath.split("/");
+        // A major version such as "/v2" isn't the name
+        String[] parts = modulePath.replaceAll("/v\\d+$", "").split("/");
         return parts[parts.length - 1];
     }
 
@@ -291,7 +292,7 @@ public class GoModScanner extends AbstractRegexScanner {
                 String modulePath = lineMatcher.group(1);
                 String version = lineMatcher.group(2);
 
-                addDependency(sourceModule, modulePath, version, dependencies);
+                addDependency(sourceModule, modulePath, version, lineMatcher.group(3) == null, dependencies);
             }
         }
     }
@@ -310,7 +311,7 @@ public class GoModScanner extends AbstractRegexScanner {
             String modulePath = matcher.group(1);
             String version = matcher.group(2);
 
-            addDependency(sourceModule, modulePath, version, dependencies);
+            addDependency(sourceModule, modulePath, version, true, dependencies);
         }
     }
 
@@ -323,9 +324,11 @@ public class GoModScanner extends AbstractRegexScanner {
      * @param sourceModule source module name
      * @param modulePath dependency module path
      * @param version dependency version
+     * @param direct false if only another library needs it
      * @param dependencies list to add dependency
      */
-    private void addDependency(String sourceModule, String modulePath, String version, List<Dependency> dependencies) {
+    private void addDependency(String sourceModule, String modulePath, String version, boolean direct,
+            List<Dependency> dependencies) {
         // Split module path into groupId and artifactId
         String groupId;
         String artifactId;
@@ -354,7 +357,7 @@ public class GoModScanner extends AbstractRegexScanner {
             artifactId,
             version,
             SCOPE_COMPILE,
-            true
+            direct
         );
         dependencies.add(dependency);
     }
