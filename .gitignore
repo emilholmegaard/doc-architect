@@ -63,3 +63,4 @@ _sokrates/history/
 
 # Act (local GitHub Actions testing)
 .act/docs/_sokrates
+__pycache__/

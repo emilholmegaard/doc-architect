@@ -1,7 +1,7 @@
 """Collects known answers from the source of the second set of systems, without using doc-architect: collect.py <systems> <output.json>
 
-A route that accepts every method counts as GET. Left out: routes that a library adds, that only tests or a setting turn on, and websockets;
-tables that a framework makes without the code naming them.
+A route that accepts every method counts as GET. Left out: routes that a library adds (also the API documentation of Plane), routes that Maybe only has in
+tests, and websockets; tables that a framework makes without the code naming them. Tolgee's controllers for development count.
 """
 import ast, json, pathlib, re, sys
 import xml.etree.ElementTree as ET
@@ -74,7 +74,8 @@ def ghostfolio():
                     ends.add((name, join("" if base in (".well-known", "sitemap.xml") else "api", number, base, path)))
     models = re.findall(r"^model (\w+) \{(.*?)^\}", (ROOT / "ghostfolio/prisma/schema.prisma").read_text(), re.S | re.M)
     refs = {(name, target) for name, body in models for target in re.findall(r"^\s+\w+\s+(\w+)\??\s+@relation\([^)]*fields:", body, re.M)}
-    return ends, {name for name, _ in models}, refs, None
+    table = {name: (re.search(r'@@map\("(\w+)"\)', body) or [0, name])[1] for name, body in models}
+    return ends, set(table.values()), {(table[a], table[b]) for a, b in refs}, None
 
 
 def plane():
@@ -210,10 +211,14 @@ def tolgee():
         args = re.sub(r"\b(produces|consumes|params|headers|name)\s*=\s*(\[[^\]]*\]|[^,]+)", "", args)
         return texts(args) or [""]
 
-    constants = dict(re.findall(r'const val (\w+) = "([^"]*)"', next(iter(files("tolgee", "FileStoragePath.kt"))).read_text()))
+    constants = {}  # in the order they are written, so a later one can use an earlier one
+    for name in ("FileStoragePath", "McpConstants", "OAuth2Constants"):
+        for const, value in re.findall(r'const val (\w+) =\s*([^\n]+)', files("tolgee", name + ".kt")[0].read_text()):
+            constants[const] = "".join(t[1:-1] if t[0] == '"' else constants.get(t.split(".")[-1], "") for t in re.findall(r'"[^"]*"|[\w.]+', value))
 
     def mapped(text):
         text = re.sub(r"\$\{FileStoragePath\.(\w+)\}", lambda m: constants[m[1]], text)
+        text = re.sub(r"\bOAuth2Constants\.(\w+_PATH)\b", lambda m: f'"{constants[m[1]]}"', text)
         return [(name.removesuffix("Mapping"), path) for _, name, args in annotations(text, "(?:Get|Post|Put|Patch|Delete)Mapping") for path in paths(args)]
     shared = mapped(next(t for p, t in sources.items() if p.name == "AbstractE2eDataController.kt"))
     ends = set()
