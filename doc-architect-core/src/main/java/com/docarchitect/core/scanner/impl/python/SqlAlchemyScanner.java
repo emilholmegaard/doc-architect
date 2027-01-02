@@ -18,6 +18,8 @@ import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScanStatistics;
+import com.docarchitect.core.scanner.base.SourceText;
+import com.docarchitect.core.util.InverseRelationships;
 import com.docarchitect.core.scanner.ast.AstParserFactory;
 import com.docarchitect.core.scanner.ast.PythonAst;
 import com.docarchitect.core.scanner.base.AbstractAstScanner;
@@ -68,7 +70,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
     private static final String REGEX_NULLABLE = "nullable\\s*=\\s*(True|False)";
     private static final String REGEX_RELATIONSHIP_TARGET = "relationship\\s*\\(\\s*['\"](.+?)['\"]";
     private static final String REGEX_TABLE_TRUE = "table\\s*=\\s*True";
-    private static final String REGEX_FOREIGN_KEY = "(?:foreign_key\\s*=|\\bForeignKey\\()\\s*['\"](.+?)['\"]";
+    private static final String REGEX_FOREIGN_KEY = "(?:foreign_key\\s*=|\\bForeignKey\\()\\s*(?:['\"](.+?)['\"]|(\\w+)\\.\\w+)";
 
     private static final Pattern TABLENAME_PATTERN = Pattern.compile(REGEX_TABLENAME);
     private static final Pattern PRIMARY_KEY_PATTERN = Pattern.compile(REGEX_PRIMARY_KEY);
@@ -77,6 +79,17 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
     private static final Pattern TABLE_TRUE_PATTERN = Pattern.compile(REGEX_TABLE_TRUE);
     private static final Pattern FOREIGN_KEY_PATTERN = Pattern.compile(REGEX_FOREIGN_KEY);
 
+    private static final Pattern ALEMBIC_MIGRATION = Pattern.compile("(?m)^down_revision\\s*(?::[^=\\n]+)?=");
+    /** A table without a class: {@code order_tags = Table("order_tags", Base.metadata, Column(...))}. */
+    private static final Pattern TABLE = Pattern.compile("^(\\w+)\\s*(?::[^=]+)?=\\s*(?:\\w+\\.)*Table\\s*(\\()");
+    private static final Pattern TABLE_COLUMN = Pattern.compile("^(?:\\w+\\.)*Column\\s*(\\()");
+    private static final Pattern SECONDARY = Pattern.compile("\\bsecondary\\s*=\\s*['\"]?(\\w+)['\"]?\\s*[,)]");
+    private static final Pattern DECLARATIVE_BASE = Pattern.compile("^(\\w+)\\s*(?::[^=]+)?=\\s*(?:\\w+\\.)*declarative_base\\s*\\(");
+    /** A column in a mixin that is made by a method. */
+    private static final Pattern DECLARED_ATTRIBUTE = Pattern.compile(
+        "@(?:\\w+\\.)*declared_attr[^\\n]*\\n(?:\\s*@[^\\n]*\\n)*\\s*def\\s+(\\w+)\\s*\\([^)]*\\)[^\\n]*:\\s*\\n"
+            + "(?:\\s*(?:\"\"\".*?\"\"\"|#[^\\n]*)\\s*\\n)*\\s*return\\s+([^\\n]+)", Pattern.DOTALL);
+
     // --- Magic Numbers ---
     private static final int CLASS_BODY_SEARCH_LIMIT = 500;
 
@@ -84,7 +97,8 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
     private static final String SQLALCHEMY_ENTITY_SCANNER_ID = "sqlalchemy-entities";
     private static final String SQLALCHEMY_ENTITY_SCANNER_DISPLAY_NAME = "SQLAlchemy Entity Scanner";
     private static final int SCANNER_PRIORITY = 60;
-    private static final String BASE_CLASS_NAME = "Base";
+    /** Base classes of tables by convention. Others are found in the code. */
+    private static final Set<String> USUAL_BASES = Set.of("Base", "db.Model");
     private static final String SQLALCHEMY_RELATIONSHIP_DESCRIPTION = "SQLAlchemy relationship";
     private static final String FOREIGN_KEY_DESCRIPTION = "Foreign key reference";
     private static final String SQLALCHEMY_MODEL_PREFIX = "SQLAlchemy Model: ";
@@ -163,11 +177,18 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
                 return false;
             }
 
+            // Migrations can have copies of the tables as they were
+            if (ALEMBIC_MIGRATION.matcher(content).find()) {
+                return false;
+            }
+
             // Accept SQLAlchemy files
             if (content.contains("from sqlalchemy import") ||
                 content.contains("from sqlalchemy.") ||
                 content.contains("declarative_base()") ||
                 content.contains("from sqlmodel import") ||
+                content.contains("db.Model") ||
+                content.contains("db.Table(") ||
                 content.contains("SQLModel")) {
                 return true;
             }
@@ -179,6 +200,18 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
         } catch (IOException e) {
             log.debug("Failed to read file for pre-filtering: {} - {}", file, e.getMessage());
             return false;
+        }
+    }
+
+    /** Reads the classes by indentation. The grammar for Python stops at syntax that it doesn't know. */
+    @Override
+    protected List<PythonAst.PythonClass> parseAstFile(Path file) {
+        try {
+            return PythonClasses.read(readFileContent(file)).stream().map(type ->
+                new PythonAst.PythonClass(type.name(), type.bases(), List.of(), List.of(), 1)).toList();
+        } catch (IOException e) {
+            log.warn("Failed to read file: {} - {}", file, e.getMessage());
+            return List.of();
         }
     }
 
@@ -199,7 +232,13 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
 
         int skippedFiles = 0;
 
-        Map<String, ModelClass> classesByName = readModelClasses(pythonFiles);
+        List<Path> modelFiles = pythonFiles.stream().filter(this::shouldScanFile).toList();
+        Set<String> bases = readBases(modelFiles);
+        Map<String, ModelClass> classesByName = readModelClasses(modelFiles, bases);
+        Set<String> associations = new HashSet<>();
+        for (Path file : modelFiles) {
+            readTables(file, associations, dataEntities, relationships);
+        }
         for (Path pythonFile : pythonFiles) {
             if (!shouldScanFile(pythonFile)) {
                 skippedFiles++;
@@ -211,7 +250,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
             // Use three-tier parsing with fallback
             FileParseResult<EntityResult> result = parseWithFallback(
                 pythonFile,
-                classes -> extractEntitiesFromAST(pythonFile, classes, classesByName),
+                classes -> extractEntitiesFromAST(pythonFile, classes, classesByName, bases, associations),
                 createFallbackStrategy(),
                 statsBuilder
             );
@@ -224,7 +263,8 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
             }
         }
 
-        relationships = withEntityNames(relationships, dataEntities);
+        relationships = InverseRelationships.remove(withEntityNames(relationships, dataEntities),
+            link -> SQLALCHEMY_RELATIONSHIP_DESCRIPTION.equals(link.description()));
 
         ScanStatistics statistics = statsBuilder.build();
         log.info("Found {} SQLAlchemy entities and {} relationships (success rate: {:.1f}%, overall parse rate: {:.1f}%, skipped {} files)",
@@ -250,16 +290,95 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
     /** A class with the fields it defines itself. */
     private record ModelClass(List<String> baseClasses, List<PythonAst.Field> fields, boolean isTable) {}
 
-    private Map<String, ModelClass> readModelClasses(List<Path> pythonFiles) {
-        Map<String, ModelClass> classes = new HashMap<>();
-        for (Path file : pythonFiles) {
-            if (!shouldScanFile(file)) {
-                continue;
-            }
+    /**
+     * Finds the classes that tables inherit from: the declarative base, and abstract classes that extend it.
+     */
+    private Set<String> readBases(List<Path> files) {
+        Set<String> bases = new HashSet<>(USUAL_BASES);
+        Map<String, List<String>> abstractClasses = new HashMap<>();
+        for (Path file : files) {
             try {
                 String content = readFileContent(file);
-                parseAstFile(file).forEach(type -> classes.putIfAbsent(type.name(), new ModelClass(
-                    type.baseClasses(), getFieldsDefinedInClass(type, content), isDatabaseTable(type, content))));
+                PythonClasses.statements(content).stream().map(DECLARATIVE_BASE::matcher).filter(Matcher::find)
+                    .forEach(match -> bases.add(match.group(1)));
+                for (PythonClasses.PythonClass type : PythonClasses.read(content)) {
+                    if (type.bases().stream().anyMatch(base -> base.matches("(?:\\w+\\.)*DeclarativeBase(?:NoMeta)?"))) {
+                        bases.add(type.name());
+                    } else if (type.assignments().stream()
+                        .anyMatch(assignment -> assignment.name().equals("__abstract__") && assignment.value().equals("True"))) {
+                        abstractClasses.put(type.name(), type.bases());
+                    }
+                }
+            } catch (IOException e) {
+                log.debug("Failed to read {}: {}", file, e.getMessage());
+            }
+        }
+        boolean isChanged = true;
+        while (isChanged) {
+            isChanged = abstractClasses.entrySet().stream()
+                .filter(type -> type.getValue().stream().anyMatch(bases::contains)).map(Map.Entry::getKey).toList()
+                .stream().map(bases::add).reduce(false, Boolean::logicalOr);
+        }
+        return bases;
+    }
+
+    /** Reads tables without a class, which are mostly between two others. */
+    private void readTables(Path file, Set<String> associations, List<DataEntity> entities, List<Relationship> relationships) {
+        List<String> statements;
+        try {
+            statements = PythonClasses.statements(readFileContent(file));
+        } catch (IOException e) {
+            log.debug("Failed to read {}: {}", file, e.getMessage());
+            return;
+        }
+        for (String statement : statements) {
+            Matcher table = TABLE.matcher(statement);
+            if (!table.find()) {
+                continue;
+            }
+            List<String> arguments = SourceText.arguments(statement, table.start(2));
+            String name = arguments.isEmpty() ? null : SourceText.literal(arguments.getFirst()).orElse(null);
+            List<DataEntity.Field> fields = new ArrayList<>();
+            List<String> keys = new ArrayList<>();
+            for (String argument : arguments) {
+                Matcher column = TABLE_COLUMN.matcher(argument);
+                if (!column.find()) {
+                    continue;
+                }
+                List<String> parts = SourceText.arguments(argument, column.start(1));
+                String columnName = parts.isEmpty() ? null : SourceText.literal(parts.getFirst()).orElse(null);
+                if (columnName == null) {
+                    continue;
+                }
+                String type = parts.size() < 2 || parts.get(1).contains("ForeignKey") ? "Unknown" : parts.get(1).replaceFirst("\\(.*", "");
+                fields.add(new DataEntity.Field(columnName, type, !isPrimaryKey(argument) && isNullable(argument), null));
+                if (isPrimaryKey(argument)) {
+                    keys.add(columnName);
+                }
+                String target = extractTargetEntityFromForeignKey(extractForeignKey(argument));
+                if (name != null && target != null) {
+                    relationships.add(new Relationship(name, target, RelationshipType.DEPENDS_ON, FOREIGN_KEY_DESCRIPTION,
+                        SQLALCHEMY_TECHNOLOGY));
+                }
+            }
+            if (name != null && !fields.isEmpty()) {
+                associations.add(name);
+                associations.add(table.group(1));
+                entities.add(new DataEntity(name, name, TABLE_TYPE, fields, keys.isEmpty() ? null : String.join(", ", keys),
+                    "SQLAlchemy Table: " + name));
+            }
+        }
+    }
+
+    private Map<String, ModelClass> readModelClasses(List<Path> pythonFiles, Set<String> bases) {
+        Map<String, ModelClass> classes = new HashMap<>();
+        for (Path file : pythonFiles) {
+            try {
+                String content = readFileContent(file);
+                // Request and response classes can have the same name as a table
+                parseAstFile(file).forEach(type -> classes.merge(type.name(), new ModelClass(
+                    type.baseClasses(), getFieldsDefinedInClass(type, content), isDatabaseTable(type, content, bases)),
+                    (known, other) -> other.isTable() && !known.isTable() ? other : known));
             } catch (IOException e) {
                 log.debug("Failed to read {}: {}", file, e.getMessage());
             }
@@ -328,7 +447,8 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
      * @return list of entity results (entity + relationships)
      */
     private List<EntityResult> extractEntitiesFromAST(
-        Path file, List<PythonAst.PythonClass> classes, Map<String, ModelClass> classesByName
+        Path file, List<PythonAst.PythonClass> classes, Map<String, ModelClass> classesByName, Set<String> bases,
+        Set<String> associations
     ) {
         List<EntityResult> results = new ArrayList<>();
 
@@ -342,7 +462,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
 
         for (PythonAst.PythonClass pythonClass : classes) {
             // Determine if this class represents a database table
-            if (!isDatabaseTable(pythonClass, fileContent)) {
+            if (!isDatabaseTable(pythonClass, fileContent, bases)) {
                 continue;
             }
 
@@ -372,7 +492,11 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
                          field.value().contains("Relationship("));
 
                     if (isRelationship) {
-                        // Extract relationship
+                        // The table between the two already has the keys
+                        Matcher secondary = SECONDARY.matcher(field.value());
+                        if (secondary.find() && associations.contains(secondary.group(1))) {
+                            continue;
+                        }
                         Relationship rel = extractRelationship(pythonClass.name(), field);
                         if (rel != null) {
                             relationships.add(rel);
@@ -461,7 +585,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
             }
 
             // Simple regex-based extraction for basic SQLAlchemy models
-            Pattern classPattern = Pattern.compile("class\\s+(\\w+)\\s*\\([^)]*Base[^)]*\\):");
+            Pattern classPattern = Pattern.compile("class\\s+(\\w+)\\s*\\((?:[^)]*[\\s,])?Base\\b[^)]*\\):");
             Matcher classMatcher = classPattern.matcher(content);
 
             while (classMatcher.find()) {
@@ -503,124 +627,6 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
 
             return results;
         };
-    }
-
-    /**
-     * @deprecated Use {@link #extractEntitiesFromAST(Path, List)} instead
-     */
-    @Deprecated
-    private void parsePythonFile(Path file, List<DataEntity> dataEntities,
-                                 List<Relationship> relationships) {
-        List<PythonAst.PythonClass> classes = parseAstFile(file);
-
-        // Read file content for __tablename__ extraction (AST parser skips dunder fields)
-        String fileContent = null;
-        try {
-            fileContent = readFileContent(file);
-        } catch (IOException e) {
-            log.warn("Failed to read file content for tablename extraction: {} - {}", file, e.getMessage());
-        }
-
-        for (PythonAst.PythonClass pythonClass : classes) {
-            // Determine if this class represents a database table
-            if (!isDatabaseTable(pythonClass, fileContent)) {
-                continue;
-            }
-
-            // Extract table name from __tablename__ field in file content
-            String tableName = extractTableName(pythonClass, fileContent);
-
-            // Extract fields and relationships
-            List<DataEntity.Field> fields = new ArrayList<>();
-            String primaryKey = null;
-
-            // Only process fields that are actually defined in THIS class, not inherited
-            List<PythonAst.Field> classFields = getFieldsDefinedInClass(pythonClass, fileContent);
-            log.debug("Class {} has {} fields defined", pythonClass.name(), classFields.size());
-
-            for (PythonAst.Field field : classFields) {
-                try {
-                    log.debug("Processing field: {}.{}", pythonClass.name(), field.name());
-                    // Skip dunder fields and private fields
-                    if (field.name().equals(TABLENAME_FIELD_NAME) || field.name().startsWith("_")) {
-                        continue;
-                    }
-
-                // Check if this is a relationship field (Relationship() or relationship())
-                boolean isRelationship = field.value() != null &&
-                    (field.value().contains(RELATIONSHIP_FUNCTION_NAME + "(") ||
-                     field.value().contains("Relationship("));
-
-                if (isRelationship) {
-                    // Extract relationship
-                    Relationship rel = extractRelationship(pythonClass.name(), field);
-                    if (rel != null) {
-                        relationships.add(rel);
-                        log.debug("Found SQLAlchemy relationship: {} -> {}", pythonClass.name(), rel.targetId());
-                    }
-                } else {
-                    // Regular column field
-                    // Can be: Column(), mapped_column(), Field(), or simple type annotation
-                    String sqlType = extractColumnType(field);
-                    boolean nullable = isNullable(field.value());
-                    boolean isPrimaryKey = isPrimaryKey(field.value());
-
-                    // Check for foreign key in Field(foreign_key="...")
-                    String foreignKeyRef = extractForeignKey(field.value());
-                    log.debug("Field {}.{}: value='{}', foreignKeyRef='{}'",
-                        pythonClass.name(), field.name(), field.value(), foreignKeyRef);
-                    if (foreignKeyRef != null) {
-                        // Create relationship for foreign key
-                        String targetEntity = extractTargetEntityFromForeignKey(foreignKeyRef);
-                        log.debug("Extracted target entity from FK '{}': '{}'", foreignKeyRef, targetEntity);
-                        if (targetEntity != null) {
-                            Relationship fkRel = new Relationship(
-                                pythonClass.name(),
-                                targetEntity,
-                                RelationshipType.DEPENDS_ON,
-                                FOREIGN_KEY_DESCRIPTION,
-                                SQLALCHEMY_TECHNOLOGY
-                            );
-                            relationships.add(fkRel);
-                            log.debug("Found foreign key: {} -> {}", pythonClass.name(), targetEntity);
-                        }
-                    }
-
-                    DataEntity.Field dataField = new DataEntity.Field(
-                        field.name(),
-                        sqlType,
-                        nullable,
-                        null
-                    );
-
-                    fields.add(dataField);
-
-                    if (isPrimaryKey && primaryKey == null) {
-                        primaryKey = field.name();
-                    }
-
-                    log.debug("Found SQLAlchemy field: {}.{} ({})", pythonClass.name(), field.name(), sqlType);
-                }
-                } catch (Exception e) {
-                    log.warn("Error processing field {}.{}: {}", pythonClass.name(), field.name(), e.getMessage());
-                }
-            }
-
-            // Create DataEntity
-            if (!fields.isEmpty()) {
-                DataEntity entity = new DataEntity(
-                    pythonClass.name(),
-                    tableName,
-                    TABLE_TYPE,
-                    fields,
-                    primaryKey,
-                    SQLALCHEMY_MODEL_PREFIX + pythonClass.name()
-                );
-
-                dataEntities.add(entity);
-                log.debug("Found SQLAlchemy entity: {} -> table: {}", pythonClass.name(), tableName);
-            }
-        }
     }
 
     /**
@@ -683,32 +689,22 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
         // Parse fields directly from class body
         // Pattern 1: field_name: type = value  OR  field_name: type  (modern syntax)
         // Pattern 2: field_name = value  (legacy Column() syntax)
-        Pattern modernPattern = Pattern.compile("^\\s*([a-z_][a-z0-9_]*)\\s*:\\s*([^=\\n]+?)(?:\\s*=\\s*(.+?))?\\s*$", Pattern.MULTILINE);
-        Pattern legacyPattern = Pattern.compile("^\\s*([a-z_][a-z0-9_]*)\\s*=\\s*(.+?)\\s*$", Pattern.MULTILINE);
+        // Classes can have both. Deeper lines are in methods.
+        Pattern fieldPattern = Pattern.compile("^([a-z_][a-z0-9_]*)\\s*(?::\\s*([^=\\n]+?))?(?:\\s*=\\s*(.+?))?\\s*$");
 
         List<PythonAst.Field> result = new ArrayList<>();
-
-        // Try modern syntax first (with type annotations)
-        Matcher modernMatcher = modernPattern.matcher(classBodyStr);
-        while (modernMatcher.find()) {
-            String fieldName = modernMatcher.group(1);
-            String fieldType = modernMatcher.group(2).trim();
-            String fieldValue = modernMatcher.group(3) != null ? modernMatcher.group(3).trim() : null;
-
-            result.add(new PythonAst.Field(fieldName, fieldType, fieldValue, List.of()));
-        }
-
-        // If no modern fields found, try legacy syntax (without type annotations)
-        if (result.isEmpty()) {
-            Matcher legacyMatcher = legacyPattern.matcher(classBodyStr);
-            while (legacyMatcher.find()) {
-                String fieldName = legacyMatcher.group(1);
-                String fieldValue = legacyMatcher.group(2).trim();
-
-                // Legacy syntax doesn't have type annotations, type is in Column() call
-                result.add(new PythonAst.Field(fieldName, null, fieldValue, List.of()));
+        int indent = classBodyStr.length() - classBodyStr.stripLeading().length();
+        for (String line : classBodyStr.split("\n")) {
+            if (line.length() - line.stripLeading().length() != indent) {
+                continue;
+            }
+            Matcher field = fieldPattern.matcher(line.strip());
+            if (field.find() && (field.group(2) != null || field.group(3) != null)) {
+                result.add(new PythonAst.Field(field.group(1), field.group(2), field.group(3), List.of()));
             }
         }
+        DECLARED_ATTRIBUTE.matcher(classBodyStr).results().filter(match -> !match.group(1).startsWith("__"))
+            .forEach(match -> result.add(new PythonAst.Field(match.group(1), null, match.group(2).strip(), List.of())));
 
         log.debug("Extracted {} fields from class body for {}", result.size(), pythonClass.name());
         return result;
@@ -728,13 +724,14 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
      *
      * @param pythonClass the class to check
      * @param fileContent the file content for regex matching (may be null)
+     * @param bases classes that tables inherit from
      * @return true if this class represents a database table
      */
-    private boolean isDatabaseTable(PythonAst.PythonClass pythonClass, String fileContent) {
+    private boolean isDatabaseTable(PythonAst.PythonClass pythonClass, String fileContent, Set<String> bases) {
         String className = pythonClass.name();
 
         // Skip the Base class itself (declarative base)
-        if (BASE_CLASS_NAME.equals(className)) {
+        if (bases.contains(className)) {
             log.debug("Skipping Base class: {}", className);
             return false;
         }
@@ -742,7 +739,7 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
         // Check for traditional SQLAlchemy: inherits from Base
         // NOTE: Use exact match to avoid matching "UserBase" etc.
         boolean inheritsFromBase = pythonClass.baseClasses().stream()
-            .anyMatch(base -> base.equals(BASE_CLASS_NAME));
+            .anyMatch(bases::contains);
         if (inheritsFromBase) {
             log.debug("Found traditional SQLAlchemy model: {}", className);
             return true;
@@ -879,7 +876,8 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
         }
         Matcher matcher = FOREIGN_KEY_PATTERN.matcher(fieldDef);
         if (matcher.find()) {
-            return matcher.group(1);
+            // A class instead of a table: ForeignKey(User.id)
+            return matcher.group(1) != null ? matcher.group(1) : matcher.group(2) + ".id";
         }
         return null;
     }
@@ -893,7 +891,9 @@ public class SqlAlchemyScanner extends AbstractAstScanner<PythonAst.PythonClass>
             return null;
         }
 
-        String tableName = foreignKeyRef.substring(0, foreignKeyRef.indexOf("."));
+        // The schema can be before the table
+        String[] parts = foreignKeyRef.split("\\.");
+        String tableName = parts[parts.length - 2];
 
         return toPascalCase(tableName);
     }

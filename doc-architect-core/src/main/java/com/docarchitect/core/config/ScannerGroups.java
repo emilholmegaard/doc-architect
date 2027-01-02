@@ -110,6 +110,7 @@ public final class ScannerGroups {
             "laravel-api",
             "symfony-api",
             "eloquent-models",
+            "laravel-migration",
             "doctrine-entities"
         )),
 

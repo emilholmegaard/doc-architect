@@ -44,7 +44,7 @@ What is read today:
 | C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework | Kafka, event bus | .NET Aspire, and URLs with the name of a service |
 | Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs | no | URLs with the name of a service |
 | Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy | Celery, Faust | URLs with the name of a service |
-| PHP | yes | Laravel, Symfony | Eloquent, Doctrine | no | URLs with the name of a service |
+| PHP | yes | Laravel, Symfony | Eloquent, Doctrine, Laravel migrations | no | URLs with the name of a service |
 | Ruby | yes | Rails | Rails schema and models | Sidekiq | URLs with the name of a service |
 | JavaScript, TypeScript | yes | Express, NestJS, Next.js | Prisma, TypeORM, MikroORM, Drizzle, Mongoose for NestJS | no | URLs with the name of a service |
 | Rust | yes | Actix Web, Axum, Rocket | Diesel | no | URLs with the name of a service |
@@ -86,6 +86,9 @@ DocArchitect then connects the services, so a call from a .NET service to a Java
 To support another technology, add a scanner that extends `AbstractServiceScanner`.
 [ADR-029](adrs/029-deployment-model.md) explains the choices.
 
+A foreign key is shown once, from the table that has it, also if the code describes it from both sides. If migrations and code have the
+same tables, the migrations decide.
+
 If you choose groups, include `deployment` to read Docker Compose files and Kubernetes manifests.
 
 ### Laravel
@@ -120,7 +123,8 @@ Most Laravel projects have no Docker Compose file or manifest, so their configur
 
 - Kustomize overlays are merged with their base by name. Prefixes and suffixes aren't added.
 - Workloads that are also in a Docker Compose file are shown once, also if their names differ.
-- A ConfigMap that several workloads load as a whole is skipped, because it doesn't say which of them uses an address.
+- A ConfigMap that several workloads load as a whole doesn't say which of them uses an address. The code in the directory with the
+  name of the workload does: only settings that it reads count. Without that code, the ConfigMap is skipped.
 - Only `stringData` of Secrets is read, and only to find host names. No values are written to the output.
 - Helm templates are skipped, because they aren't valid YAML. Save the output of `helm template` in the project to include it.
 
@@ -237,6 +241,7 @@ Group: `php`
 | `laravel-api` | Laravel API Scanner | 50 |
 | `symfony-api` | Symfony API Scanner | 50 |
 | `eloquent-models` | Eloquent Model Scanner | 60 |
+| `laravel-migration` | Laravel Migration Scanner | 61 |
 | `doctrine-entities` | Doctrine Entity Scanner | 60 |
 
 ### JavaScript and TypeScript

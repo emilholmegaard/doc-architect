@@ -33,4 +33,15 @@ class TableMergerTest {
     private static Relationship link(String source, String target, String technology) {
         return new Relationship(source, target, RelationshipType.DEPENDS_ON, null, technology);
     }
+
+    @Test
+    void merge_withKeysInSql_leavesOutTheSameLinkInCode() {
+        TableMerger merged = TableMerger.merge(
+            List.of(table("User", "users", "id"), table("Order", "orders", "id"), table("Team", "teams", "id")),
+            List.of(table("V1", "users", "id"), table("V1", "orders", "id")),
+            List.of(link("orders", "users", "SQL"), link("User", "Order", "JPA"), link("Order", "User", "JPA"), link("User", "Team", "JPA")));
+
+        assertThat(merged.relationships()).extracting(r -> r.sourceId() + " -> " + r.targetId() + " " + r.technology())
+            .containsExactly("Order -> User SQL", "User -> Team JPA");
+    }
 }

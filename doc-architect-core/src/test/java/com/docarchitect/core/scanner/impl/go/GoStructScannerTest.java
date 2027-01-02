@@ -683,4 +683,27 @@ type User struct {
         // Then: Should return false
         assertThat(applies).isFalse();
     }
+
+    @Test
+    void scan_withTableNameMethod_usesItAndSkipsCopies() throws IOException {
+        createFile("go.mod", "module shop\nrequire xorm.io/xorm v1.3.0\n");
+        createFile("model/order.go", """
+            package model
+
+            type Order struct {
+                ID   int64             `json:"id" xorm:"pk autoincr 'id'"`
+                Meta map[string]string `json:"meta" xorm:"json 'meta'"` // such as {"a": 1}
+                Temp interface{}       `json:"-" xorm:"-"`
+                Note string            `json:"note" xorm:"note"`
+            }
+            """);
+        createFile("model/names.go", "package model\n\nfunc (o *Order) TableName() string {\n\treturn \"shop_orders\"\n}\n");
+        createFile("store/migration/001.go", "package migration\n\ntype orderV1 struct {\n\tID int64 `xorm:\"pk\"`\n}\n");
+        createFile("model/fixtures/old.go", "package fixtures\n\ntype Old struct {\n\tID int64 `xorm:\"pk\"`\n}\n");
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(DataEntity::name).containsExactly("shop_orders");
+        assertThat(result.dataEntities().getFirst().fields()).extracting(DataEntity.Field::name).doesNotContain("temp").contains("note");
+    }
 }

@@ -3,8 +3,10 @@ package com.docarchitect.core.scanner.impl.go;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -13,6 +15,7 @@ import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
+import com.docarchitect.core.scanner.base.SourceText;
 import com.docarchitect.core.util.Technologies;
 
 /**
@@ -97,6 +100,11 @@ import com.docarchitect.core.util.Technologies;
  * @since 1.0.0
  */
 public class GoStructScanner extends AbstractRegexScanner {
+    private static final Pattern NOT_STORED = Pattern.compile("\\b(?:xorm|gorm):\"-");
+    /** The method that GORM and XORM ask for the name of a table. */
+    private static final Pattern TABLE_NAME = Pattern.compile(
+        "func\\s*\\(\\s*(?:\\w+\\s+)?\\*?(\\w+)\\)\\s*TableName\\(\\)\\s*string\\s*\\{\\s*return\\s*[\"`](\\w+)[\"`]");
+
     private static final String SCANNER_ID = "go-struct";
     private static final String SCANNER_DISPLAY_NAME = "Go Struct Scanner";
     private static final String GO_FILE_GLOB = "**/*.go";
@@ -104,20 +112,18 @@ public class GoStructScanner extends AbstractRegexScanner {
     private static final int PRIORITY = 60;
 
     // Struct tag patterns to detect ORM models
-    private static final String XORM_TAG_MARKER = "`xorm:";
-    private static final String GORM_TAG_MARKER = "`gorm:";
+    private static final String XORM_TAG_MARKER = "xorm:\"";
+    private static final String GORM_TAG_MARKER = "gorm:\"";
     private static final String DB_TAG_MARKER = "`db:";
     private static final String SQL_TAG_MARKER = "`sql:";
     private static final String GORM_MODEL_EMBED = "gorm.Model";
 
     /**
      * Struct definition pattern (multi-line).
-     * Captures: (1) struct name, (2) struct body.
-     * Uses DOTALL flag to match across multiple lines.
+     * Captures: (1) struct name, (2) bracket before the struct body.
      */
     private static final Pattern STRUCT_DEFINITION = Pattern.compile(
-        "type\\s+(\\w+)\\s+struct\\s*\\{([^}]+)\\}",
-        Pattern.DOTALL
+        "type\\s+(\\w+)\\s+struct\\s*(\\{)"
     );
 
     /**
@@ -257,13 +263,15 @@ public class GoStructScanner extends AbstractRegexScanner {
         List<DataEntity> dataEntities = new ArrayList<>();
         Set<Path> goFiles = new LinkedHashSet<>();
 
-        GO_FILE_PATTERNS.forEach(pattern -> context.findFiles(pattern).forEach(goFiles::add));
+        GO_FILE_PATTERNS.forEach(pattern -> context.findFiles(pattern)
+            .filter(file -> !GoFiles.isForTests(context, file) && !GoFiles.isMigration(context, file)).forEach(goFiles::add));
 
         if (goFiles.isEmpty()) {
             log.warn("No Go files found in project");
             return emptyResult();
         }
 
+        Map<String, String> tableNames = readTableNames(goFiles);
         int parsedFiles = 0;
         int skippedFiles = 0;
 
@@ -275,7 +283,7 @@ public class GoStructScanner extends AbstractRegexScanner {
             }
 
             try {
-                parseGoStructs(goFile, dataEntities);
+                parseGoStructs(goFile, tableNames, dataEntities);
                 parsedFiles++;
             } catch (Exception e) {
                 log.error("Failed to parse Go file: {}", goFile, e);
@@ -298,15 +306,30 @@ public class GoStructScanner extends AbstractRegexScanner {
         );
     }
 
+    /** Reads the names that structs give their tables. The method can be in another file of the package. */
+    private Map<String, String> readTableNames(Set<Path> files) {
+        Map<String, String> names = new HashMap<>();
+        for (Path file : files) {
+            try {
+                TABLE_NAME.matcher(readFileContent(file)).results()
+                    .forEach(method -> names.put(file.getParent() + ":" + method.group(1), method.group(2)));
+            } catch (IOException e) {
+                log.debug("Failed to read {}: {}", file, e.getMessage());
+            }
+        }
+        return names;
+    }
+
     /**
      * Parses a single Go file and extracts struct definitions with database tags.
      *
      * @param goFile path to Go file
+     * @param tableNames table names by directory and struct
      * @param dataEntities list to add discovered data entities
      * @throws IOException if file cannot be read
      */
-    private void parseGoStructs(Path goFile, List<DataEntity> dataEntities) throws IOException {
-        String content = readFileContent(goFile);
+    private void parseGoStructs(Path goFile, Map<String, String> tableNames, List<DataEntity> dataEntities) throws IOException {
+        String content = SourceText.withoutComments(readFileContent(goFile));
         String componentId = extractComponentId(goFile, content);
 
         // Find all struct definitions in the file
@@ -314,7 +337,11 @@ public class GoStructScanner extends AbstractRegexScanner {
 
         while (structMatcher.find()) {
             String structName = structMatcher.group(1);
-            String structBody = structMatcher.group(2);
+            int close = SourceText.closing(content, structMatcher.start(2));
+            if (close < 0) {
+                continue;
+            }
+            String structBody = content.substring(structMatcher.end(), close);
 
             // Check if this struct has database tags
             if (!hasOrmTags(structBody)) {
@@ -327,9 +354,10 @@ public class GoStructScanner extends AbstractRegexScanner {
             String primaryKey = extractPrimaryKey(structBody);
 
             if (!fields.isEmpty() || hasGormModel(structBody)) {
+                String tableName = tableNames.getOrDefault(goFile.getParent() + ":" + structName, toSnakeCase(structName));
                 DataEntity entity = new DataEntity(
                     componentId,
-                    toSnakeCase(structName), // Table name in snake_case
+                    tableName,
                     "table",
                     fields,
                     primaryKey,
@@ -337,7 +365,7 @@ public class GoStructScanner extends AbstractRegexScanner {
                 );
 
                 dataEntities.add(entity);
-                log.debug("Found Go struct entity: {} -> table: {}", structName, toSnakeCase(structName));
+                log.debug("Found Go struct entity: {} -> table: {}", structName, tableName);
             }
         }
     }
@@ -417,7 +445,7 @@ public class GoStructScanner extends AbstractRegexScanner {
             String tags = fieldMatcher.group(3);
 
             // Only include fields with database tags
-            if (!hasOrmTagsInString(tags)) {
+            if (!hasOrmTagsInString(tags) || NOT_STORED.matcher(tags).find()) {
                 continue;
             }
 

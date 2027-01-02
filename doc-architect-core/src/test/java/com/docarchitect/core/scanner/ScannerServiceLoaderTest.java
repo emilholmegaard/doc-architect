@@ -50,7 +50,7 @@ class ScannerServiceLoaderTest {
      * Expected number of scanner implementations.
      * Update this constant when adding new scanners.
      */
-    private static final int EXPECTED_SCANNER_COUNT = 84;
+    private static final int EXPECTED_SCANNER_COUNT = 85;
 
     @Test
     void serviceLoader_discoversAllRegisteredScanners() {

@@ -306,4 +306,56 @@ class LaravelApiScannerTest extends ScannerTestBase {
         // API scanners should run after dependency scanners
         assertThat(scanner.getPriority()).isEqualTo(50);
     }
+
+    @Test
+    void scan_withNestedGroups_addsPrefixesByPosition() throws IOException {
+        createFile("routes/web.php", """
+            <?php
+            Route::get('/', HomeController::class);
+            // Route::get('/old', OldController::class);
+            Route::prefix('admin')->middleware(['auth'])->group(function () {
+                Route::get('users', [UserController::class, 'index']);
+                Route::group(['prefix' => 'reports', 'middleware' => 'x'], function () {
+                    Route::middleware('can:see')->get('{report}', fn () => view('report'));
+                });
+                Route::prefix('files')->delete('{file}', [FileController::class, 'destroy']);
+            });
+            Route::match(['GET', 'HEAD', 'QUERY'], 'search', SearchController::class);
+            Route::any('hook', HookController::class);
+            Route::apiResource('photos.comments', CommentController::class)->only(['index', 'destroy']);
+            Route::resources(['order-lines' => LineController::class], ['x' => 1])->except('create', 'edit', 'store', 'update');
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints()).extracting(e -> e.method() + " " + e.path()).containsExactlyInAnyOrder(
+            "GET /", "GET /admin/users", "GET /admin/reports/{report}", "DELETE /admin/files/{file}", "GET /search", "HEAD /search",
+            "ANY /hook", "GET /photos/{photo}/comments", "DELETE /photos/{photo}/comments/{comment}", "GET /order-lines",
+            "GET /order-lines/{order_line}", "DELETE /order-lines/{order_line}");
+    }
+
+    @Test
+    void scan_withFilesThatLoadOtherFiles_addsTheirPrefixes() throws IOException {
+        createFile("bootstrap/app.php", """
+            <?php
+            return Application::configure()->withRouting(
+                web: __DIR__.'/../routes/web.php',
+                api: __DIR__.'/../routes/api.php',
+                apiPrefix: 'api/v2',
+                then: function () {
+                    Route::prefix('hooks')->group(base_path('routes/hooks.php'));
+                },
+            )->create();
+            """);
+        createFile("routes/web.php", """
+            <?php
+            Route::prefix('account')->group(function () {
+                require __DIR__.'/auth.php';
+            });
+            """);
+        createFile("routes/api.php", "<?php\nRoute::get('/orders', OrderController::class);\n");
+        createFile("routes/auth.php", "<?php\nRoute::post('login', LoginController::class);\n");
+        createFile("routes/hooks.php", "<?php\nRoute::post('paid', PaidController::class);\n");
+
+        assertThat(scanner.scan(context).apiEndpoints()).extracting(e -> e.method() + " " + e.path())
+            .containsExactlyInAnyOrder("GET /api/v2/orders", "POST /account/login", "POST /hooks/paid");
+    }
 }

@@ -586,4 +586,20 @@ class JpaEntityScannerTest extends ScannerTestBase {
             assertThat(order.fields()).extracting(DataEntity.Field::name).containsExactly("id", "status");
         });
     }
+
+    @Test
+    void scan_withQuotedTableName_removesQuotes() throws IOException {
+        createFile("src/main/java/shop/Order.java", """
+            package shop;
+            import jakarta.persistence.*;
+            @Entity
+            @Table(name = "`Order`")
+            public class Order {
+                @Id
+                private Long id;
+            }
+            """);
+
+        assertThat(scanner.scan(context).dataEntities()).extracting(entity -> entity.name()).containsExactly("Order");
+    }
 }

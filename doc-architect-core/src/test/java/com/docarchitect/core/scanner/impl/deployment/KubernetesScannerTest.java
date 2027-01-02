@@ -215,4 +215,34 @@ class KubernetesScannerTest extends ScannerTestBase {
         createFile("broken.yaml", "apiVersion: v1\nkind: [\n");
         assertThat(scanner.scan(context).warnings()).containsExactly("broken.yaml isn't a valid YAML file");
     }
+
+    @Test
+    void scan_withSharedConfiguration_connectsServicesThatReadTheSetting() throws IOException {
+        createFile("k8s/all.yaml", """
+            apiVersion: v1
+            kind: ConfigMap
+            metadata: {name: addresses}
+            data: {ORDERS_ADDR: "orders:8080", USERS__ADDR: "users:8080", SPRING_DATASOURCE_URL: "jdbc:postgresql://shop-db:5432/shop"}
+            ---
+            """
+            + workload("Deployment", "web", "{image: 'shop/web:1', envFrom: [{configMapRef: {name: addresses}}]}")
+            + workload("Deployment", "orders", "{image: 'shop/orders:1', envFrom: [{configMapRef: {name: addresses}}]}")
+            + workload("Deployment", "users", "{image: 'shop/users:1'}")
+            + workload("Deployment", "unknown", "{image: 'shop/unknown:1', envFrom: [{configMapRef: {name: addresses}}]}")
+            + workload("StatefulSet", "shop-db", "{image: 'postgres:16'}")
+            + service("orders", "orders", "") + service("users", "users", "") + service("shop-db", "shop-db", ""));
+        createFile("other/config.yaml", """
+            apiVersion: v1
+            kind: ConfigMap
+            metadata: {name: addresses}
+            data: {ORDERS_ADDR: "orders.elsewhere.example:8080"}
+            """);
+        createFile("src/web/app.py", "orders = os.environ['ORDERS_ADDR']\nother = os.environ['MY_USERS__ADDR']\n");
+        createFile("src/web/tests/test_app.py", "os.environ['USERS__ADDR'] = 'x'\n");
+        createFile("src/orders/src/main/java/Orders.java", "class Orders { String users = config.get(\"USERS:ADDR\"); }");
+
+        assertThat(relationships(scanner.scan(context).deployment()))
+            .contains("web → orders", "orders → users", "orders → shop-db")
+            .doesNotContain("web → users").noneMatch(link -> link.startsWith("unknown"));
+    }
 }

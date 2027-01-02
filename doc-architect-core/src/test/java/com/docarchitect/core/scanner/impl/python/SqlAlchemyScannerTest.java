@@ -237,9 +237,9 @@ class Item(SQLModel, table=True):
         assertThat(result.relationships())
             .anyMatch(rel -> rel.sourceId().equals("Item") && rel.targetId().equals("User"));
 
-        // Verify Relationship() navigation property was detected
+        // The list of items is the other side of the same key
         assertThat(result.relationships())
-            .anyMatch(rel -> rel.sourceId().equals("User") && rel.targetId().equals("Item"));
+            .noneMatch(rel -> rel.sourceId().equals("User") && rel.targetId().equals("Item"));
     }
 
     @Test
@@ -509,7 +509,7 @@ class Item(SQLModel, table=True):
             new DataEntity.Field("id", "Integer", false, null),
             new DataEntity.Field("owner_id", "Integer", false, null));
         assertThat(result.relationships()).extracting(rel -> rel.sourceId() + ">" + rel.targetId())
-            .containsExactlyInAnyOrder("User>Item", "Item>User");
+            .containsExactly("Item>User");
     }
 
     @Test
@@ -540,5 +540,90 @@ class Order(Timestamps, Base):
         assertThat(result.dataEntities()).filteredOn(entity -> entity.name().equals("orders")).singleElement()
             .satisfies(orders -> assertThat(orders.fields()).extracting(DataEntity.Field::name)
                 .containsExactly("created_at", "id", "customer_id"));
+    }
+
+    @Test
+    void scan_withTablesWithoutClasses_findsColumnsAndKeys() throws IOException {
+        createFile("models.py", """
+            from sqlalchemy import Column, ForeignKey, Integer, String, Table
+            from sqlalchemy.orm import declarative_base, relationship
+            Model = declarative_base()
+
+            order_tags = Table(
+                "order_tags",
+                Model.metadata,
+                Column("order_id", Integer, ForeignKey("orders.id"), primary_key=True),
+                Column("tag_id", ForeignKey("tags.id")),
+            )
+
+            class Order(Model):
+                __tablename__ = "orders"
+                id = Column(Integer, primary_key=True)
+                tags = relationship("Tag", secondary=order_tags)
+
+            class Tag(Model):
+                __tablename__ = "tags"
+                id = Column(Integer, primary_key=True)
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(DataEntity::name).containsExactlyInAnyOrder("order_tags", "orders", "tags");
+        assertThat(result.relationships()).extracting(r -> r.sourceId() + " -> " + r.targetId())
+            .containsExactlyInAnyOrder("order_tags -> Order", "order_tags -> Tag");
+    }
+
+    @Test
+    void scan_withMixinsAndRequestClasses_findsOnlyTheRealTablesAndKeys() throws IOException {
+        createFile("shop/base.py", """
+            from sqlalchemy.orm import DeclarativeBase
+            class Base(DeclarativeBase):
+                pass
+
+            class Owned(Base):
+                __abstract__ = True
+                created = Column(DateTime)
+
+            class TeamMixin:
+                @declared_attr
+                def team_id(cls):
+                    return Column(Integer, ForeignKey("teams.id"))
+            """);
+        createFile("shop/api.py", """
+            from sqlalchemy.orm import Session
+            class OrderBase(BaseModel):
+                name: str
+            class Order(OrderBase):
+                id: int
+            """);
+        createFile("shop/models.py", """
+            from sqlalchemy import Column, ForeignKey, Integer
+            class Order(Owned, TeamMixin):
+                __tablename__ = "orders"
+                id = Column(Integer, primary_key=True)
+                user_id = Column(Integer, ForeignKey(User.id))
+
+            class User(Base):
+                __tablename__ = "users"
+                id = Column(Integer, primary_key=True)
+                orders = relationship("Order")
+
+            class Team(Base):
+                __tablename__ = "teams"
+                id = Column(Integer, primary_key=True)
+            """);
+        createFile("migrations/versions/1.py", """
+            from sqlalchemy import Column
+            down_revision = None
+            class OldOrder(Base):
+                __tablename__ = "old_orders"
+                id = Column(Integer, primary_key=True)
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(DataEntity::name).containsExactlyInAnyOrder("orders", "users", "teams");
+        assertThat(result.relationships()).extracting(r -> r.sourceId() + " -> " + r.targetId())
+            .containsExactlyInAnyOrder("Order -> User", "Order -> Team");
     }
 }

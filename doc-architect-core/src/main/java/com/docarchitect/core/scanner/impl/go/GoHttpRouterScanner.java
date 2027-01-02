@@ -229,7 +229,8 @@ public class GoHttpRouterScanner extends AbstractRegexScanner {
         List<ApiEndpoint> apiEndpoints = new ArrayList<>();
         Set<Path> goFiles = new LinkedHashSet<>();
 
-        GO_FILE_PATTERNS.forEach(pattern -> context.findFiles(pattern).forEach(goFiles::add));
+        GO_FILE_PATTERNS.forEach(pattern -> context.findFiles(pattern)
+            .filter(file -> !GoFiles.isForTests(context, file)).forEach(goFiles::add));
 
         if (goFiles.isEmpty()) {
             log.warn("No Go files found in project");

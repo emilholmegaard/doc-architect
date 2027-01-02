@@ -473,4 +473,70 @@ class FastAPIScannerTest extends ScannerTestBase {
                 tuple("/items/", null, "list[ItemPublic]"),
                 tuple("/items/{id}", "Path: id: int", null));
     }
+
+    @Test
+    void scan_withRoutersInOtherFiles_addsAllPrefixes() throws IOException {
+        createFile("src/shop/orders/views.py", """
+            from fastapi import APIRouter
+            router = APIRouter()
+
+            @router.get("")
+            def list_orders(): ...
+
+            @router.get("/{order_id}", summary="One 'order'")
+            def get_order(order_id: int): ...
+            """);
+        createFile("src/shop/orders/__init__.py", "from .views import router as order_router\n");
+        createFile("src/shop/config.py", "ADMIN = '/admin'\n");
+        createFile("src/shop/users.py", """
+            import fastapi
+            router = fastapi.APIRouter(
+                prefix="/users",  # all users
+            )
+
+            @router.delete(path='/{id}')
+            async def remove(id: int): ...
+            """);
+        createFile("src/shop/api.py", """
+            from fastapi import APIRouter
+            from shop import users, config
+            from shop.orders import order_router
+
+            api = APIRouter(prefix="/v1")
+            api.include_router(order_router, prefix="/orders")
+            api.include_router(users.router, prefix=config.ADMIN)
+            api.include_router(users.router)
+            """);
+        createFile("src/shop/main.py", """
+            from fastapi import FastAPI
+            from .api import api as routes
+
+            app = FastAPI()
+            inner = FastAPI()
+            inner.include_router(routes)
+            app.mount("/api", app=inner)
+
+            @app.get("/")
+            def home(): ...
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints()).extracting(e -> e.method() + " " + e.path()).containsExactlyInAnyOrder(
+            "GET /api/v1/orders", "GET /api/v1/orders/{order_id}", "DELETE /api/v1/admin/users/{id}", "DELETE /api/v1/users/{id}", "GET /");
+    }
+
+    @Test
+    void scan_withRoutersThatIncludeEachOther_stops() throws IOException {
+        createFile("app.py", """
+            from fastapi import APIRouter
+            a = APIRouter(prefix="/a")
+            b = APIRouter(prefix="/b")
+            a.include_router(b)
+            b.include_router(a)
+
+            @a.get("/x")
+            def x(): ...
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints()).extracting(ApiEndpoint::path).containsExactly("/a/b/a/x");
+    }
 }

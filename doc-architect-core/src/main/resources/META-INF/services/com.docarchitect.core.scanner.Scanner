@@ -59,6 +59,7 @@ com.docarchitect.core.scanner.impl.php.ComposerDependencyScanner
 com.docarchitect.core.scanner.impl.php.LaravelApiScanner
 com.docarchitect.core.scanner.impl.php.SymfonyApiScanner
 com.docarchitect.core.scanner.impl.php.EloquentModelScanner
+com.docarchitect.core.scanner.impl.php.LaravelMigrationScanner
 com.docarchitect.core.scanner.impl.php.DoctrineEntityScanner
 com.docarchitect.core.scanner.impl.php.PhpInternalDependencyScanner
 

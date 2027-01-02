@@ -228,4 +228,56 @@ class FlaskScannerTest extends ScannerTestBase {
         // Then: Should return false
         assertThat(applies).isFalse();
     }
+
+    @Test
+    void scan_withBlueprints_addsPrefixes() throws IOException {
+        createFile("shop/orders.py", """
+            from flask import Blueprint
+            orders = Blueprint("orders", __name__, url_prefix="/orders")
+
+            @orders.route("/", methods=["GET", "POST"])
+            @login_required
+            def all_orders(): ...
+
+            @orders.route(
+                "/<int:order_id>",
+                methods=("DELETE",),
+            )
+            def remove(order_id): ...
+            """);
+        createFile("shop/users.py", """
+            from flask import Blueprint
+            users = Blueprint("users", __name__, url_prefix="/users")
+
+            @users.get("/me")
+            def me(): ...
+            """);
+        createFile("shop/__init__.py", """
+            from flask import Flask
+            from .orders import orders
+            from .users import users
+
+            def create_app():
+                app = Flask(__name__)
+                app.register_blueprint(orders)
+                app.register_blueprint(users, url_prefix="/people")
+                return app
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints()).extracting(e -> e.method() + " " + e.path()).containsExactlyInAnyOrder(
+            "GET /orders/", "POST /orders/", "DELETE /orders/<int:order_id>", "GET /people/me");
+    }
+
+    @Test
+    void scan_withFastApi_findsNothing() throws IOException {
+        createFile("main.py", """
+            from fastapi import FastAPI
+            app = FastAPI()
+
+            @app.get("/orders")
+            def orders(): ...
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints()).isEmpty();
+    }
 }

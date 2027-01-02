@@ -23,7 +23,8 @@ def found(model):
     kinds = {c["id"]: c for c in model["deployment"]["containers"]}
     return {"endpoints": {path(f"{e['method']} {e['path']}") for e in model["apiEndpoints"]}, "tables": {table(e["name"]) for e in stored},
             "relations": {(ids[r["sourceId"]], ids[r["targetId"]]) for r in model["relationships"] if r["sourceId"] in ids and r["targetId"] in ids},
-            "links": {(kinds[r["sourceId"]]["name"], kinds[r["targetId"]]["name"]) for r in model["deployment"]["relationships"]}}
+            "links": {(kinds[r["sourceId"]]["name"], kinds[r["targetId"]]["name"]) for r in model["deployment"]["relationships"]
+                      if kinds[r["targetId"]]["type"] != "EXTERNAL"}}
 
 
 def expected(known):

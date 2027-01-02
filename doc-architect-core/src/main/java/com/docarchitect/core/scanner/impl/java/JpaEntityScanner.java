@@ -354,7 +354,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
     private String extractTableNameFromContent(String content, String className) {
         Matcher matcher = TABLE_PATTERN.matcher(content);
         if (matcher.find()) {
-            return matcher.group(1);
+            return matcher.group(1).replaceAll("[`\\[\\]]", "");
         }
         return toSnakeCase(className);
     }
@@ -477,7 +477,7 @@ public class JpaEntityScanner extends AbstractJavaParserScanner {
             .flatMap(ann -> ((NormalAnnotationExpr) ann).getPairs().stream()
                 .filter(pair -> TABLE_NAME_ATTRIBUTE.equals(pair.getNameAsString()))
                 .findFirst()
-                .map(pair -> pair.getValue().toString().replaceAll("\"", "")))
+                .map(pair -> pair.getValue().toString().replaceAll("[\"`\\[\\]]", "")))
             .orElse(toSnakeCase(className));
     }
 

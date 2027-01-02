@@ -460,4 +460,32 @@ class EloquentModelScannerTest extends ScannerTestBase {
         // Then: Should return false
         assertThat(applies).isFalse();
     }
+
+    @Test
+    void scan_withBothSidesOfARelationship_keepsTheKey() throws IOException {
+        createFile("app/Models/Order.php", """
+            <?php
+            namespace App\\Models;
+            #[Table('shop_orders')]
+            class Order extends Model
+            {
+                public function user(): BelongsTo { return $this->belongsTo(User::class); }
+            }
+            """);
+        createFile("app/Models/User.php", """
+            <?php
+            namespace App\\Models;
+            class User extends Authenticatable
+            {
+                public function orders(): HasMany { return $this->hasMany(Order::class); }
+                public function lines(): HasManyThrough { return $this->hasManyThrough(Line::class, Order::class); }
+            }
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).extracting(DataEntity::name).containsExactlyInAnyOrder("shop_orders", "users");
+        assertThat(result.relationships()).extracting(Relationship::sourceId, Relationship::targetId)
+            .containsExactly(org.assertj.core.groups.Tuple.tuple("App\\Models\\Order", "App\\Models\\User"));
+    }
 }

@@ -11,14 +11,18 @@ import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
 import com.docarchitect.core.scanner.ast.AstParserFactory;
 import com.docarchitect.core.scanner.ast.DotNetAst;
 import com.docarchitect.core.scanner.base.AbstractAstScanner;
+import com.docarchitect.core.scanner.base.SourceText;
+import com.docarchitect.core.util.InverseRelationships;
 import com.docarchitect.core.scanner.base.FallbackParsingStrategy;
 import com.docarchitect.core.util.Technologies;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Scanner for Entity Framework (EF Core) database entities in C# source files.
@@ -86,8 +90,10 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
     private static final String CS_FILE_PATTERN = "**/*.cs";
     
     // Regex pattern strings
-    private static final String DBCONTEXT_REGEX = "public\\s+class\\s+(\\w+)\\s*:\\s*DbContext";
-    private static final String DBSET_REGEX = "public\\s+DbSet<(\\w+)>\\s+(\\w+)\\s*\\{[^}]*get;[^}]*set;[^}]*\\}";
+    private static final String DBCONTEXT_REGEX =
+        "\\bclass\\s+\\w+\\s*(?:\\((?:[^()]|\\([^()]*\\))*\\)\\s*)?:\\s*[\\w.]*DbContext\\b|\\bpartial\\s+class\\s+\\w*Context\\b";
+    private static final String DBSET_REGEX =
+        "public\\s+(?:(?:virtual|override|required|new)\\s+)*DbSet<(?:\\w+\\.)*(\\w+)>\\??\\s+(\\w+)\\s*(?:\\{[^}]*\\bget\\b|=>)";
     private static final String CLASS_REGEX = "public\\s+class\\s+(\\w+)\\s*(?::\\s*\\w+)?\\s*(?:\\{|$)";
     private static final String PROPERTY_REGEX = "public\\s+(\\w+(?:<[^>]+>)?)\\s+(\\w+)\\s*\\{[^}]*get;[^}]*set;[^}]*\\}";
     private static final String COLLECTION_NAV_REGEX = "public\\s+(?:ICollection|List)<(\\w+)>\\s+(\\w+)\\s*\\{[^}]*get;[^}]*set;[^}]*\\}";
@@ -112,17 +118,20 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
     private static final Pattern MIGRATOR_KEY = Pattern.compile(
         "nameof\\((\\w+)\\.(\\w+)\\)(?:(?!nameof|;).)*?\\.ForeignKey<(\\w+)>", REGEX_FLAGS);
 
+    /** The part of the code that configures an entity. */
+    private static final Pattern CONFIGURED_ENTITY = Pattern.compile("(?:\\bIEntityTypeConfiguration|\\.Entity)<(?:\\w+\\.)*(\\w+)>");
+    private static final Pattern TO_TABLE = Pattern.compile("\\.ToTable\\(\\s*\"([^\"]+)\"");
+
     /** Messages to other systems can share a base class with entities. */
     private static final Pattern MESSAGE = Pattern.compile("(?:Create|Update|Get|Delete|Add)\\w+(?:Request|Response)");
 
     /**
-     * Regex to match DbContext class: public class AppDbContext : DbContext.
-     * Captures: (1) class name.
+     * Regex to match DbContext class: public class AppDbContext : DbContext, or IdentityDbContext and others like it.
      */
     private static final Pattern DBCONTEXT_PATTERN = Pattern.compile(DBCONTEXT_REGEX);
 
     /**
-     * Regex to match DbSet property: public DbSet<User> Users { get; set; }.
+     * Regex to match DbSet property: public DbSet<User> Users { get; set; }, or with => Set<User>().
      * Captures: (1) entity type, (2) property name.
      */
     private static final Pattern DBSET_PATTERN = Pattern.compile(DBSET_REGEX, REGEX_FLAGS);
@@ -190,6 +199,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         List<DataEntity> dataEntities = new ArrayList<>();
         List<Relationship> relationships = new ArrayList<>();
         Set<String> entityNames = new HashSet<>();
+        Map<String, String> tableNames = new HashMap<>();
         Map<String, DotNetAst.CSharpClass> classesByName = new HashMap<>();
         Map<String, String> baseClassMap = new HashMap<>(); // Maps entity name to base class name
         ScanStatistics.Builder statsBuilder = new ScanStatistics.Builder();
@@ -201,14 +211,22 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             return emptyResult();
         }
 
+        List<Path> contextFiles = new ArrayList<>();
         // First pass: Find DbContext and collect entity names from DbSet properties
         for (Path csFile : csFiles) {
             try {
-                collectEntityNamesFromDbContext(csFile, entityNames);
+                if (collectEntityNamesFromDbContext(csFile, entityNames, tableNames)) {
+                    contextFiles.add(csFile);
+                }
             } catch (Exception e) {
                 log.warn("Failed to parse DbContext file: {} - {}", csFile, e.getMessage());
             }
         }
+
+        // Other projects in the solution can have classes with the same name, such as for the API
+        List<Path> contexts = contextFiles;
+        csFiles = csFiles.stream().sorted(Comparator.comparingInt((Path file) ->
+            -contexts.stream().mapToInt(contextFile -> commonDirectories(contextFile, file)).max().orElse(0))).toList();
 
         // Second pass: Find entities from OnModelCreating Fluent API
         for (Path csFile : csFiles) {
@@ -216,6 +234,15 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                 collectEntityNamesFromFluentApi(csFile, entityNames);
             } catch (Exception e) {
                 log.warn("Failed to parse Fluent API in file: {} - {}", csFile, e.getMessage());
+            }
+        }
+
+        // The name in the configuration goes before the name of the property
+        for (Path csFile : csFiles) {
+            try {
+                collectTableNames(csFile, tableNames);
+            } catch (Exception e) {
+                log.warn("Failed to read table names in file: {} - {}", csFile, e.getMessage());
             }
         }
 
@@ -228,6 +255,8 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                 log.warn("Failed to build inheritance map from file: {} - {}", csFile, e.getMessage());
             }
         }
+
+        addReachableEntities(entityNames, tableNames, classesByName);
 
         // Fourth pass: Detect entities through inheritance (e.g., classes inheriting from BaseEntity)
         for (Path csFile : csFiles) {
@@ -252,8 +281,8 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             FileParseResult<EntityResult> result = parseWithFallback(
                 csFile,
                 classes -> extractEntitiesFromAST(
-                    classes.stream().map(type -> withInheritedProperties(type, classesByName)).toList(), entityNames),
-                createFallbackStrategy(entityNames),
+                    classes.stream().map(type -> withInheritedProperties(type, classesByName)).toList(), entityNames, tableNames),
+                createFallbackStrategy(entityNames, tableNames),
                 statsBuilder
             );
 
@@ -283,7 +312,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             List.of(),
             List.of(),
             dataEntities,
-            relationships,
+            keys(relationships, classesByName),
             List.of(),
             statistics
         );
@@ -313,9 +342,12 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
      *
      * @param classes the parsed C# classes
      * @param entityNames set of known entity names
+     * @param tableNames table names by entity, if the code has them
      * @return list of entity results (entity + relationships)
      */
-    private List<EntityResult> extractEntitiesFromAST(List<DotNetAst.CSharpClass> classes, Set<String> entityNames) {
+    private List<EntityResult> extractEntitiesFromAST(
+        List<DotNetAst.CSharpClass> classes, Set<String> entityNames, Map<String, String> tableNames
+    ) {
         List<EntityResult> results = new ArrayList<>();
         Set<String> processedEntities = new HashSet<>();
 
@@ -342,7 +374,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
             extractNavigationRelationshipsFromAst(csharpClass, entityNames, relationships);
 
             // Create DataEntity (even if no fields, as it might have inherited fields)
-            String tableName = toPlural(className);
+            String tableName = tableName(csharpClass, tableNames);
 
             DataEntity entity = new DataEntity(
                 className,
@@ -366,9 +398,10 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
      * This is the Tier 2 (MEDIUM confidence) parsing strategy.
      *
      * @param entityNames set of known entity names
+     * @param tableNames table names by entity, if the code has them
      * @return fallback parsing strategy
      */
-    private FallbackParsingStrategy<EntityResult> createFallbackStrategy(Set<String> entityNames) {
+    private FallbackParsingStrategy<EntityResult> createFallbackStrategy(Set<String> entityNames, Map<String, String> tableNames) {
         return (file, content) -> {
             List<EntityResult> results = new ArrayList<>();
 
@@ -421,7 +454,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                 primaryKey = className + "Id";
             }
 
-            String tableName = toPlural(className);
+            String tableName = tableNames.getOrDefault(className, toPlural(className));
             DataEntity entity = new DataEntity(
                 className,
                 tableName,
@@ -440,18 +473,104 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
     /**
      * Collects entity names from DbContext's DbSet properties.
      */
-    private void collectEntityNamesFromDbContext(Path file, Set<String> entityNames) throws IOException {
-        String content = readFileContent(file);
+    private boolean collectEntityNamesFromDbContext(
+        Path file, Set<String> entityNames, Map<String, String> tableNames
+    ) throws IOException {
+        String content = SourceText.withoutComments(readFileContent(file));
 
         Matcher dbContextMatcher = DBCONTEXT_PATTERN.matcher(content);
+        boolean hasEntities = false;
         if (dbContextMatcher.find()) {
             Matcher dbSetMatcher = DBSET_PATTERN.matcher(content);
             while (dbSetMatcher.find()) {
                 String entityType = dbSetMatcher.group(1);
+                hasEntities = true;
                 entityNames.add(entityType);
+                tableNames.putIfAbsent(entityType, dbSetMatcher.group(2));
                 log.debug("Found entity from DbContext: {}", entityType);
             }
         }
+        return hasEntities;
+    }
+
+    private static int commonDirectories(Path one, Path other) {
+        int count = 0;
+        while (count < Math.min(one.getNameCount(), other.getNameCount()) && one.getName(count).equals(other.getName(count))) {
+            count++;
+        }
+        return count;
+    }
+
+    private void collectTableNames(Path file, Map<String, String> tableNames) throws IOException {
+        String content = readFileContent(file);
+        if (!content.contains(".ToTable(")) {
+            return;
+        }
+        List<MatchResult> entities = CONFIGURED_ENTITY.matcher(content).results().toList();
+        for (int i = 0; i < entities.size(); i++) {
+            int end = i + 1 < entities.size() ? entities.get(i + 1).start() : content.length();
+            Matcher table = TO_TABLE.matcher(content).region(entities.get(i).end(), end);
+            if (table.find()) {
+                tableNames.put(entities.get(i).group(1), table.group(1));
+            }
+        }
+    }
+
+    private String tableName(DotNetAst.CSharpClass type, Map<String, String> tableNames) {
+        return type.attributes().stream().filter(attribute -> attribute.name().equals("Table") && !attribute.arguments().isEmpty())
+            .findFirst().flatMap(attribute -> SourceText.literal(attribute.arguments().getFirst()))
+            .orElseGet(() -> tableNames.getOrDefault(type.name(), toPlural(type.name())));
+    }
+
+    /** Checks for a key by convention: {@code UserId}, or {@code AuthorId} next to {@code User Author}. */
+    private static boolean hasKeyTo(DotNetAst.CSharpClass type, String target) {
+        if (type == null) {
+            return false;
+        }
+        Set<String> names = type.properties().stream().map(DotNetAst.Property::name).collect(Collectors.toSet());
+        return names.contains(target + "Id") || type.properties().stream()
+            .anyMatch(property -> withoutNullable(property.type()).equals(target) && names.contains(property.name() + "Id"));
+    }
+
+    /**
+     * Adds classes that are only reachable from an entity. Their table has the name of the class.
+     */
+    private void addReachableEntities(
+        Set<String> entityNames, Map<String, String> tableNames, Map<String, DotNetAst.CSharpClass> classesByName
+    ) {
+        Deque<String> open = new ArrayDeque<>(tableNames.keySet());
+        while (!open.isEmpty()) {
+            DotNetAst.CSharpClass entity = classesByName.get(open.pop());
+            if (entity == null) {
+                continue;
+            }
+            for (DotNetAst.Property property : entity.properties()) {
+                String type = isCollection(property.type()) ? extractGenericType(property.type()) : withoutNullable(property.type());
+                DotNetAst.CSharpClass target = type == null ? null : classesByName.get(type);
+                boolean isMapped = property.attributes().stream().noneMatch(attribute -> attribute.name().equals("NotMapped"));
+                if (target != null && isMapped && !entityNames.contains(type) && target.properties().stream()
+                    .anyMatch(key -> key.name().equals("Id") || key.name().equals(type + "Id"))) {
+                    entityNames.add(type);
+                    tableNames.putIfAbsent(type, type);
+                    open.push(type);
+                }
+            }
+        }
+    }
+
+    /**
+     * Turns lists of children around if the children have the key, and leaves those out that repeat a key.
+     */
+    private static List<Relationship> keys(List<Relationship> relationships, Map<String, DotNetAst.CSharpClass> classesByName) {
+        List<Relationship> keys = relationships.stream().map(link -> {
+            boolean isList = ONE_TO_MANY_DESCRIPTION.equals(link.description());
+            boolean isReverse = (isList || MANY_TO_ONE_DESCRIPTION.equals(link.description()))
+                && hasKeyTo(classesByName.get(link.targetId()), link.sourceId())
+                && (isList || !hasKeyTo(classesByName.get(link.sourceId()), link.targetId()));
+            return isReverse
+                ? new Relationship(link.targetId(), link.sourceId(), link.type(), MANY_TO_ONE_DESCRIPTION, link.technology()) : link;
+        }).distinct().toList();
+        return InverseRelationships.remove(keys, link -> ONE_TO_MANY_DESCRIPTION.equals(link.description()));
     }
 
     /**
@@ -560,55 +679,6 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                     break;
                 }
             }
-        }
-    }
-
-    /**
-     * Parses entity classes and extracts properties and relationships.
-     *
-     * @deprecated Use {@link #extractEntitiesFromAST(List, Set)} instead
-     */
-    @Deprecated
-    private void parseEntityClasses(Path file, Set<String> entityNames,
-                                    List<DataEntity> dataEntities, List<Relationship> relationships) throws IOException {
-        // Use AST parser to parse C# file
-        List<DotNetAst.CSharpClass> classes = parseAstFile(file);
-
-        for (DotNetAst.CSharpClass csharpClass : classes) {
-            String className = csharpClass.name();
-
-            // Only process if this is a known entity
-            if (!entityNames.contains(className)) {
-                continue;
-            }
-
-            // Skip if already processed (avoid duplicates from multiple files)
-            if (dataEntities.stream().anyMatch(e -> e.name().equals(className))) {
-                continue;
-            }
-
-            // Extract properties and detect primary key
-            List<DataEntity.Field> fields = extractEntityFieldsFromAst(csharpClass, entityNames);
-            String primaryKey = findPrimaryKeyFromProperties(csharpClass);
-
-            // Extract relationships
-            extractNavigationRelationshipsFromAst(csharpClass, entityNames, relationships);
-
-            // Create DataEntity (even if no fields, as it might have inherited fields)
-            String tableName = toPlural(className);
-
-            DataEntity entity = new DataEntity(
-                className,
-                tableName,
-                ENTITY_TYPE,
-                fields,
-                primaryKey,
-                "Entity Framework Entity: " + className
-            );
-
-            dataEntities.add(entity);
-            log.debug("Found Entity Framework entity: {} -> table: {} with {} fields and PK: {}",
-                className, tableName, fields.size(), primaryKey != null ? primaryKey : "none");
         }
     }
 
@@ -801,38 +871,6 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         
         relationships.add(rel);
         log.debug("Found relationship: {} -> {} ({})", sourceEntity, targetEntity, description);
-    }
-
-    /**
-     * Extracts the class body from the source code.
-     */
-    private String extractClassBody(List<String> lines, int classStartPos, String content) {
-        int lineNumber = content.substring(0, classStartPos).split("\n").length - 1;
-
-        StringBuilder classBody = new StringBuilder();
-        int openBraces = 0;
-        boolean classBodyStarted = false;
-
-        for (int i = lineNumber; i < lines.size(); i++) {
-            String line = lines.get(i);
-
-            for (char c : line.toCharArray()) {
-                if (c == '{') {
-                    openBraces++;
-                    classBodyStarted = true;
-                } else if (c == '}') {
-                    openBraces--;
-                }
-            }
-
-            classBody.append(line).append("\n");
-
-            if (classBodyStarted && openBraces == 0) {
-                break;
-            }
-        }
-
-        return classBody.toString();
     }
 
     /**
