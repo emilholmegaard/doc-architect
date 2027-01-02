@@ -14,13 +14,12 @@ import com.docarchitect.core.scanner.base.AbstractJacksonScanner;
 import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.util.HostReferences;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -49,8 +48,6 @@ public class DockerScanner extends AbstractJacksonScanner {
     private static final Pattern IGNORED =
         Pattern.compile("(^|.*/)(\\.(github|devcontainer|circleci)|(e2e|tests?|testing|integration-?tests?)([_-][^/]*)?)/.*");
     private static final String TRAEFIK = "traefik";
-
-    private final ObjectMapper yaml = new ObjectMapper(new YAMLFactory());
 
     @Override
     public String getId() {
@@ -87,21 +84,28 @@ public class DockerScanner extends AbstractJacksonScanner {
         Map<String, Component> containers = new LinkedHashMap<>();
         Set<Relationship> relationships = new LinkedHashSet<>();
         List<String> warnings = new ArrayList<>();
+        Map<Path, Set<String>> names = new HashMap<>();
+        Map<Path, JsonNode> files = new LinkedHashMap<>();
         COMPOSE_FILES.stream().flatMap(context::findFiles).distinct().sorted().forEach(file -> {
             String path = AbstractPackageDependencyScanner.relativePath(context, file);
             if (IGNORED.matcher(path).matches()) {
                 return;
             }
             try {
-                JsonNode services = yaml.readTree(file.toFile()).path("services");
+                JsonNode services = ComposeFile.services(file);
+                files.put(file, services);
+                services.fieldNames().forEachRemaining(name ->
+                    names.computeIfAbsent(file.getParent(), key -> new LinkedHashSet<>()).add(name));
                 services.properties().forEach(service -> containers.merge(service.getKey() + "\n" + path,
                     container(context, file, path, service.getKey(), service.getValue()), (first, second) -> first));
-                relationships.addAll(relationships(services));
             } catch (IOException e) {
                 log.warn("Failed to read {}: {}", path, e.getMessage());
                 warnings.add(path + " isn't a valid YAML file");
             }
         });
+        // A project can have its services in several files that are used together
+        files.forEach((file, services) ->
+            relationships.addAll(relationships(services, names.getOrDefault(file.getParent(), Set.of()))));
         List<Evidence> evidence = context.findFiles(DOCKERFILE).sorted().map(file ->
             new Evidence(AbstractPackageDependencyScanner.relativePath(context, file), Kind.DOCKERFILE, null)).toList();
         return ScanResult.of(getId(),
@@ -140,12 +144,13 @@ public class DockerScanner extends AbstractJacksonScanner {
         return Files.isDirectory(dockerDirectory) ? dockerDirectory : directory;
     }
 
-    private static List<Relationship> relationships(JsonNode services) {
+    private static List<Relationship> relationships(JsonNode services, Set<String> names) {
         List<Relationship> relationships = new ArrayList<>();
         services.properties().forEach(service -> {
             String source = service.getKey();
-            String environment = text(service.getValue().path("environment")) + text(service.getValue().path("command"));
-            services.fieldNames().forEachRemaining(target -> {
+            String environment = text(service.getValue().path("environment")) + text(service.getValue().path("command"))
+                + service.getValue().path(ComposeFile.MOUNTED).asText("");
+            names.forEach(target -> {
                 if (!target.equals(source) && HostReferences.mentions(environment, target)) {
                     boolean isHttp = Pattern.compile("https?://" + Pattern.quote(target) + "\\b").matcher(environment).find();
                     relationships.add(new Relationship(source, target, RelationshipType.CALLS, null, isHttp ? "HTTP" : null));

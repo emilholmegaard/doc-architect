@@ -20,13 +20,16 @@ import java.util.stream.Stream;
  * @param configuration scanner-specific configuration
  * @param settings global settings from docarchitect.yaml
  * @param previousResults results from scanners that ran before this one (keyed by scanner ID)
+ * @param fileLists lists of files that several contexts share, because searching a large project again for each pattern is
+ *     slow; null to search every time
  */
 public record ScanContext(
     Path rootPath,
     List<Path> sourcePaths,
     Map<String, Object> configuration,
     Map<String, String> settings,
-    Map<String, ScanResult> previousResults
+    Map<String, ScanResult> previousResults,
+    Map<String, List<Path>> fileLists
 ) {
     /** Setting that includes test code in scans when "true". Test code is skipped by default. */
     public static final String SETTING_INCLUDE_TEST_CODE = "includeTestCode";
@@ -54,6 +57,22 @@ public record ScanContext(
     }
 
     /**
+     * Creates a context that searches the project every time.
+     *
+     * @param rootPath project root directory
+     * @param sourcePaths directories containing source code
+     * @param configuration scanner-specific configuration
+     * @param settings global settings from docarchitect.yaml
+     * @param previousResults results from scanners that ran before this one (keyed by scanner ID)
+     */
+    public ScanContext(
+        Path rootPath, List<Path> sourcePaths, Map<String, Object> configuration, Map<String, String> settings,
+        Map<String, ScanResult> previousResults
+    ) {
+        this(rootPath, sourcePaths, configuration, settings, previousResults, null);
+    }
+
+    /**
      * Finds files matching the given glob pattern.
      *
      * <p>Example patterns: pom.xml files, Java files, Kotlin files in src/main.
@@ -63,21 +82,29 @@ public record ScanContext(
      */
     public Stream<Path> findFiles(String pattern) {
         Predicate<Path> matcher = FileUtils.globMatcher(pattern);
+        return sourcePaths.stream()
+            .flatMap(sourcePath -> files(sourcePath).stream().filter(path -> matcher.test(sourcePath.relativize(path))))
+            .distinct();
+    }
+
+    private List<Path> files(Path sourcePath) {
         boolean includeTestCode = Boolean.parseBoolean(settings.get(SETTING_INCLUDE_TEST_CODE));
         List<String> testCodePatterns = getConfig(CONFIG_TEST_CODE_PATTERNS);
+        if (fileLists == null) {
+            return listFiles(sourcePath, includeTestCode, testCodePatterns);
+        }
+        return fileLists.computeIfAbsent(sourcePath + "|" + includeTestCode + "|" + testCodePatterns,
+            key -> listFiles(sourcePath, includeTestCode, testCodePatterns));
+    }
 
-        return sourcePaths.stream()
-            .flatMap(sourcePath -> {
-                try {
-                    return FileUtils.listSourceFiles(sourcePath).stream()
-                        .filter(path -> matcher.test(sourcePath.relativize(path)))
-                        .filter(path -> includeTestCode
-                            || !FileUtils.isTestFile(sourcePath.relativize(path), testCodePatterns));
-                } catch (IOException e) {
-                    return Stream.empty();
-                }
-            })
-            .distinct();
+    private static List<Path> listFiles(Path sourcePath, boolean includeTestCode, List<String> testCodePatterns) {
+        try {
+            return FileUtils.listSourceFiles(sourcePath).stream()
+                .filter(path -> includeTestCode || !FileUtils.isTestFile(sourcePath.relativize(path), testCodePatterns))
+                .toList();
+        } catch (IOException e) {
+            return List.of();
+        }
     }
 
     /**

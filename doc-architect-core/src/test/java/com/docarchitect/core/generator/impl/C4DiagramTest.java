@@ -40,6 +40,30 @@ class C4DiagramTest {
         return new MermaidGenerator().generate(model, type, GeneratorConfig.defaults()).content();
     }
 
+    @Test
+    void containers_withSeveralRepositories_showsHowTheyAreConnected() {
+        Map<String, String> first = Map.of(Deployment.REPOSITORY, "shop-web");
+        Map<String, String> second = Map.of(Deployment.REPOSITORY, "shop-orders");
+        Deployment deployment = new Deployment(List.of(
+            new Component("web", "web", ComponentType.SERVICE, null, "React", "web", first),
+            new Component("orders", "orders", ComponentType.SERVICE, null, "Go", "orders", second),
+            new Component("db", "db", ComponentType.DATABASE, null, "PostgreSQL", null, Map.of()),
+            new Component("redis", "redis", ComponentType.CACHE, null, "Redis", null, Map.of())),
+            List.of(new Relationship("web", "orders", RelationshipType.CALLS, null, "HTTP"),
+                new Relationship("web", "db", RelationshipType.USES, null, null),
+                new Relationship("orders", "db", RelationshipType.USES, null, null),
+                new Relationship("orders", "redis", RelationshipType.USES, null, null)));
+        ArchitectureModel model = new ArchitectureModel("Shop", "1", null, List.of(), null, null, null, null, null,
+            null, deployment, null, null);
+
+        String diagram = new MermaidGenerator().generate(model, DiagramType.C4_CONTAINER, GeneratorConfig.defaults()).content();
+        String repositories = diagram.substring(diagram.indexOf("## Repositories"));
+
+        assertThat(diagram).contains("subgraph c_repo_shop_web[\"shop-web (repository)\"]");
+        assertThat(repositories).contains("c_repo_shop_web --> c_repo_shop_orders", "c_repo_shop_web --> c_db", "c_repo_shop_orders --> c_db")
+            .doesNotContain("c_redis");
+    }
+
     private static Component part(String id, String name, String directory) {
         return new Component(id, name, ComponentType.SERVICE, null, "Spring", directory, Map.of("fullyQualifiedName", "shop." + name));
     }

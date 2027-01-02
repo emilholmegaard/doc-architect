@@ -171,8 +171,14 @@ final class C4Diagram {
             line(sb, USER);
         }
         line(sb, "subgraph system[\"" + MermaidGenerator.escape(model.projectName()) + "\"]");
+        Map<String, List<Component>> repositories = repositories();
+        repositories.forEach((repository, services) -> {
+            line(sb, "subgraph " + id("repo_" + repository) + "[\"" + MermaidGenerator.escape(repository) + " (repository)\"]");
+            services.forEach(service -> appendContainer(sb, service));
+            line(sb, "end");
+        });
         deployment.containers().stream().filter(container -> container.type() != ComponentType.EXTERNAL)
-            .forEach(container -> appendContainer(sb, container));
+            .filter(container -> repositoryOf(container) == null).forEach(container -> appendContainer(sb, container));
         line(sb, "end");
         Map<String, List<Component>> grouped = externalSystemsByUser();
         Set<String> inGroups = grouped.values().stream().flatMap(List::stream).map(Component::id).collect(Collectors.toSet());
@@ -191,8 +197,52 @@ final class C4Diagram {
             .limit(DependencyDiagram.MAX_EDGES).forEach(relationship -> appendRelationship(sb, relationship));
         grouped.keySet().forEach(user -> line(sb, id(user) + " --> systems_" + id(user)));
         line(sb, "style system fill:none,stroke:#888,stroke-dasharray:5 5");
+        repositories.keySet().forEach(repository -> line(sb, "style " + id("repo_" + repository) + " fill:none,stroke:#888"));
         return end(sb) + (containers.values().stream().anyMatch(container -> container.type() == ComponentType.MESSAGE_BROKER)
-            ? "\nDashed arrows are messages.\n" : "");
+            ? "\nDashed arrows are messages.\n" : "") + repositoryDiagram(repositories);
+    }
+
+    private static String repositoryOf(Component container) {
+        return container.metadata() == null ? null : container.metadata().get(Deployment.REPOSITORY);
+    }
+
+    private Map<String, List<Component>> repositories() {
+        return deployment.containers().stream().filter(container -> repositoryOf(container) != null)
+            .collect(Collectors.groupingBy(C4Diagram::repositoryOf, TreeMap::new, Collectors.toList()));
+    }
+
+    /**
+     * Draws which repositories need each other: because a service calls a service in another repository, or because both use
+     * the same database or broker.
+     */
+    private String repositoryDiagram(Map<String, List<Component>> repositories) {
+        if (repositories.size() < 2) {
+            return "";
+        }
+        Map<String, Set<String>> users = new TreeMap<>();
+        Map<String, Set<String>> calls = new TreeMap<>();
+        deployment.relationships().stream()
+            .filter(relationship -> containers.containsKey(relationship.sourceId()) && containers.containsKey(relationship.targetId()))
+            .forEach(relationship -> {
+                String source = repositoryOf(containers.get(relationship.sourceId()));
+                Component target = containers.get(relationship.targetId());
+                String targetRepository = repositoryOf(target);
+                if (source != null && targetRepository != null && !source.equals(targetRepository)) {
+                    calls.computeIfAbsent(source, key -> new TreeSet<>()).add(targetRepository);
+                } else if (source != null && targetRepository == null && target.type() != ComponentType.EXTERNAL) {
+                    users.computeIfAbsent(target.id(), key -> new TreeSet<>()).add(source);
+                }
+            });
+        users.values().removeIf(sources -> sources.size() < 2);
+        StringBuilder sb = new StringBuilder("\n## Repositories\n\nAn arrow means that a service calls a service in the other "
+            + "repository. Databases and other servers are only shown if several repositories use them.\n\n```mermaid\nflowchart LR\n");
+        repositories.forEach((repository, services) -> line(sb, id("repo_" + repository) + "[\"" + label(repository,
+            services.size() + (services.size() == 1 ? " service" : " services"), null) + "\"]:::system"));
+        users.keySet().forEach(target -> appendContainer(sb, containers.get(target)));
+        calls.forEach((source, targets) ->
+            targets.forEach(target -> line(sb, id("repo_" + source) + " --> " + id("repo_" + target))));
+        users.forEach((target, sources) -> sources.forEach(source -> line(sb, id("repo_" + source) + " --> " + id(target))));
+        return end(sb);
     }
 
     /** Finds services with many external systems that no other service uses. Single arrows would make the diagram very wide. */

@@ -121,7 +121,7 @@ scanners:
     - java        # Maven, Gradle, Spring, JAX-RS, JPA, MongoDB, Kafka, RabbitMQ, gRPC
     - python      # pip/Poetry, FastAPI, Flask, SQLAlchemy, Django, Celery, Faust
     - dotnet      # NuGet, ASP.NET Core, Entity Framework, Kafka, event buses, gRPC
-    - javascript  # npm, Express.js
+    - javascript  # npm, Express.js, NestJS, Next.js, Prisma
     - go          # Go modules, HTTP routers, structs, gRPC
     - php         # Composer, Laravel, Symfony, Eloquent, Doctrine
     - ruby        # Bundler, Rails, Sidekiq

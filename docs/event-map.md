@@ -32,7 +32,10 @@ sides should be there, because a misspelled topic shows up as one event in each 
 
 ## Several repositories
 
-Put the repositories in one directory, and list them in a `docarchitect.yaml` in that directory:
+Put a checkout of each repository in one directory, and scan that directory. The container diagram groups the services by repository,
+and a second diagram shows which repositories need each other, and which databases and brokers they share.
+
+A directory counts as a repository if it has a `.git` directory. Without one, or to use other names, list them in a `docarchitect.yaml`:
 
 ```yaml
 repositories:

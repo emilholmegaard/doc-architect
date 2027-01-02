@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -25,7 +26,8 @@ import java.util.stream.Stream;
 public final class ServiceDirectories {
 
     private static final Set<String> BUILD_FILES = Set.of("pom.xml", "build.gradle", "build.gradle.kts", "package.json",
-        "pyproject.toml", "setup.py", "requirements.txt", "Pipfile", "go.mod", "Gemfile", "composer.json", "Dockerfile");
+        "pyproject.toml", "setup.py", "requirements.txt", "Pipfile", "go.mod", "Gemfile", "composer.json", "Cargo.toml", "mix.exs",
+        "Dockerfile", ".git");
     private static final Set<String> PROJECT_FILES = Set.of(".csproj", ".fsproj", ".vbproj");
 
     private final Path projectPath;
@@ -86,6 +88,19 @@ public final class ServiceDirectories {
      */
     public String nameOf(Path directory) {
         return name(directory);
+    }
+
+    /**
+     * Returns the repository that a path is in, if the project has several.
+     *
+     * @param path file or directory, absolute or relative to the project
+     * @return name of the repository; empty for a project with one repository, and for files outside of them
+     */
+    public Optional<String> repositoryOf(Path path) {
+        Path absolute = projectPath.resolve(path).normalize();
+        return repositories.size() < 2 ? Optional.empty() : repositories.keySet().stream()
+            .filter(repository -> !repository.equals(projectPath) && absolute.startsWith(repository))
+            .max(Comparator.comparingInt(Path::getNameCount)).map(repositories::get);
     }
 
     private Origin locate(Origin origin, Map<String, Set<Path>> directoriesByName) {

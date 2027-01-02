@@ -96,6 +96,7 @@ public final class ScannerGroups {
             "ruby-services",
             "rails-api",
             "rails-route",
+            "rails-schema",
             "sidekiq-jobs"
         )),
 
@@ -117,7 +118,27 @@ public final class ScannerGroups {
             "npm-dependencies",
             "javascript-services",
             "javascript-package-dependencies",
-            "express-api"
+            "express-api",
+            "nestjs-api",
+            "nextjs-api",
+            "prisma-schema",
+            "typescript-entities"
+        )),
+
+        // Rust ecosystem
+        Map.entry("rust", List.of(
+            "cargo-dependencies",
+            "rust-services",
+            "rust-api",
+            "diesel-schema"
+        )),
+
+        // Elixir ecosystem
+        Map.entry("elixir", List.of(
+            "mix-dependencies",
+            "elixir-services",
+            "phoenix-api",
+            "ecto-schemas"
         )),
 
         // Messaging (cross-language)

@@ -2,9 +2,11 @@ package com.docarchitect.core.scanner.base;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Reads calls in source code of languages with C-like syntax, such as Go, C#, Java and Kotlin.
@@ -14,7 +16,7 @@ import java.util.regex.Pattern;
  */
 public final class SourceText {
 
-    private static final Pattern LITERAL = Pattern.compile("[$@]*\"([^\"]*)\"|`([^`]*)`");
+    private static final Pattern LITERAL = Pattern.compile("[$@]*\"([^\"]*)\"|`([^`]*)`|'([^']*)'");
     private static final String OPENING = "([{";
     private static final String CLOSING = ")]}";
 
@@ -151,7 +153,7 @@ public final class SourceText {
     public static Optional<String> literal(String expression) {
         Matcher matcher = LITERAL.matcher(expression.trim());
         return matcher.matches()
-            ? Optional.of(matcher.group(1) != null ? matcher.group(1) : matcher.group(2)) : Optional.empty();
+            ? Stream.of(1, 2, 3).map(matcher::group).filter(Objects::nonNull).findFirst() : Optional.empty();
     }
 
     /**

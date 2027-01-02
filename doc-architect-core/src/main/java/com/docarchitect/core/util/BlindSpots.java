@@ -34,8 +34,8 @@ public final class BlindSpots {
 
     /** Languages without any scanner, by file extension. */
     private static final Map<String, String> LANGUAGES = Map.ofEntries(
-        Map.entry("rs", "Rust"), Map.entry("swift", "Swift"), Map.entry("scala", "Scala"), Map.entry("dart", "Dart"),
-        Map.entry("ex", "Elixir"), Map.entry("exs", "Elixir"), Map.entry("erl", "Erlang"), Map.entry("clj", "Clojure"),
+        Map.entry("swift", "Swift"), Map.entry("scala", "Scala"), Map.entry("dart", "Dart"),
+        Map.entry("erl", "Erlang"), Map.entry("clj", "Clojure"),
         Map.entry("groovy", "Groovy"), Map.entry("c", "C"), Map.entry("cc", "C++"), Map.entry("cpp", "C++"),
         Map.entry("fs", "F#"), Map.entry("vb", "Visual Basic"), Map.entry("pl", "Perl"), Map.entry("lua", "Lua"),
         Map.entry("m", "Objective-C"), Map.entry("cbl", "COBOL"), Map.entry("cob", "COBOL"), Map.entry("zig", "Zig"));
@@ -55,14 +55,11 @@ public final class BlindSpots {
     }
 
     private static final List<Technology> UNREAD = List.of(
-        new Technology("NestJS", "endpoints", JAVASCRIPT, List.of("@Controller(")),
         new Technology("Fastify", "endpoints", JAVASCRIPT, List.of("from 'fastify'", "from \"fastify\"", "require('fastify')", "require(\"fastify\")")),
         new Technology("Koa", "endpoints", JAVASCRIPT, List.of("@koa/router", "koa-router")),
         new Technology("Hono", "endpoints", JAVASCRIPT, List.of("from 'hono'", "from \"hono\"")),
-        new Technology("Next.js", "endpoints", JAVASCRIPT, List.of("NextApiRequest", "NextRequest")),
         new Technology("tRPC", "endpoints", JAVASCRIPT, List.of("@trpc/server")),
-        new Technology("Prisma, TypeORM, Mongoose, Sequelize or Drizzle", "data entities", JAVASCRIPT,
-            List.of("from 'typeorm'", "from \"typeorm\"", "mongoose.Schema", "sequelize.define", "drizzle-orm", "@prisma/client")),
+        new Technology("Mongoose or Sequelize", "data entities", JAVASCRIPT, List.of("mongoose.Schema", "sequelize.define")),
         new Technology("Kafka, RabbitMQ or BullMQ in JavaScript", "message flows", JAVASCRIPT,
             List.of("kafkajs", "amqplib", "bullmq")),
         new Technology("Ktor", "endpoints", Set.of("kt"), List.of("io.ktor.server.routing")),
@@ -94,9 +91,11 @@ public final class BlindSpots {
         new Technology("C#", "endpoints", Set.of("cs"), List.of("[ApiController]", ".MapGet(", ".MapPost(")),
         new Technology("Python", "endpoints", Set.of("py"), List.of("from fastapi import", "from flask import", "rest_framework.views")),
         new Technology("JavaScript or TypeScript", "endpoints", JAVASCRIPT,
-            List.of("from 'express'", "from \"express\"", "require('express')", "require(\"express\")")),
+            List.of("from 'express'", "from \"express\"", "require('express')", "require(\"express\")", "@Controller(", "NextApiRequest", "NextRequest")),
         new Technology("PHP", "endpoints", Set.of("php"), List.of("Route::get(", "Route::post(", "#[Route(")),
-        new Technology("Ruby", "endpoints", Set.of("rb"), List.of("Rails.application.routes.draw"))
+        new Technology("Ruby", "endpoints", Set.of("rb"), List.of("Rails.application.routes.draw")),
+        new Technology("Rust", "endpoints", Set.of("rs"), List.of("actix_web", "use axum", "rocket::", "warp::Filter")),
+        new Technology("Elixir", "endpoints", Set.of("ex"), List.of("use Phoenix.Router", "Plug.Router"))
     );
 
     /** IDs of the scanners that find the endpoints of a language. */
@@ -105,9 +104,11 @@ public final class BlindSpots {
         "Java or Kotlin", Set.of("spring-rest-api", "jaxrs-api", "micronaut-api", "kotlin-spring-api"),
         "C#", Set.of("aspnetcore-rest"),
         "Python", Set.of("fastapi-rest", "flask-rest", "django-apps"),
-        "JavaScript or TypeScript", Set.of("express-api"),
+        "JavaScript or TypeScript", Set.of("express-api", "nestjs-api", "nextjs-api"),
         "PHP", Set.of("laravel-api", "symfony-api"),
-        "Ruby", Set.of("rails-api", "rails-route"));
+        "Ruby", Set.of("rails-api", "rails-route"),
+        "Rust", Set.of("rust-api"),
+        "Elixir", Set.of("phoenix-api"));
 
     private BlindSpots() {
         // Utility class

@@ -1,0 +1,102 @@
+{
+ "otel": {
+  "about": "OpenTelemetry demo: 11 languages in one repository",
+  "ignore": "otel-collector|grafana|jaeger|prometheus|opensearch|opamp-server|firepit|telemetry-docs|otel-ebpf-profiler|chatbot|mcp|agent|react-native-app",
+  "links": {
+   "accounting": "kafka astronomy-db",
+   "ad": "flagd",
+   "cart": "valkey-cart flagd",
+   "checkout": "cart currency email payment product-catalog shipping kafka flagd",
+   "email": "flagd",
+   "frontend": "ad cart checkout currency product-catalog recommendation shipping flagd",
+   "frontend-proxy": "frontend load-generator image-provider flagd flagd-ui",
+   "fraud-detection": "kafka flagd",
+   "load-generator": "frontend-proxy flagd",
+   "payment": "flagd",
+   "product-catalog": "astronomy-db flagd",
+   "recommendation": "product-catalog flagd",
+   "shipping": "quote flagd"
+  }
+ },
+ "boutique": {
+  "about": "Google Online Boutique: 5 languages, gRPC, Kubernetes",
+  "ignore": ".* database",
+  "links": {
+   "frontend": "productcatalogservice currencyservice cartservice recommendationservice shippingservice checkoutservice adservice shoppingassistantservice",
+   "checkoutservice": "productcatalogservice shippingservice paymentservice emailservice currencyservice cartservice",
+   "recommendationservice": "productcatalogservice",
+   "cartservice": "redis-cart",
+   "loadgenerator": "frontend"
+  }
+ },
+ "sock": {
+  "about": "Sock Shop: 9 repositories, Java, Go and Node.js",
+  "ignore": "elasticsearch|fluentd|heapster|importer|jaeger|kube-state-metrics|log-server|monitoring-influxdb|node-directory-size-metrics|zipkinseed|user-sim|main",
+  "links": {
+   "edge-router": "front-end",
+   "front-end": "catalogue carts orders user session-db",
+   "orders": "orders-db carts user payment shipping",
+   "carts": "carts-db",
+   "user": "user-db",
+   "catalogue": "catalogue-db",
+   "shipping": "rabbitmq",
+   "queue-master": "rabbitmq",
+   "load-test": "front-end"
+  }
+ },
+ "sentry": {
+  "about": "Sentry self-hosted: 3 repositories, Python and Rust",
+  "ignore": "clickhouse-.*|zookeeper|fixture.*|symbolicator-cleanup|launchpad-taskworker|snuba-admin|geoipupdate",
+  "alias": {
+   "web|sentry.*|worker|cron|task(worker|scheduler).*|.*-consumer(-.*)?|post-process.*|.*subscription.*|ingest-.*|monitors-.*|process-.*|uptime-results": "web",
+   "snuba.*": "snuba"
+  },
+  "links": {
+   "nginx": "relay web",
+   "relay": "web kafka redis",
+   "web": "redis kafka pgbouncer memcached smtp seaweedfs snuba symbolicator vroom taskbroker uptime-checker",
+   "snuba": "clickhouse kafka redis",
+   "pgbouncer": "postgres",
+   "vroom": "kafka seaweedfs snuba",
+   "taskbroker": "kafka",
+   "uptime-checker": "kafka redis"
+  }
+ },
+ "immich": {
+  "about": "Immich: NestJS, Svelte, Python, Dart",
+  "endpoints": 320,
+  "entities": 72
+ },
+ "calcom": {
+  "about": "Cal.com: NestJS, Next.js, tRPC, Prisma",
+  "endpoints": 255,
+  "entities": 100
+ },
+ "chatwoot": {
+  "about": "Chatwoot: Rails and Vue",
+  "entities": 115
+ },
+ "lemmy": {
+  "about": "Lemmy: Rust, Actix, Diesel",
+  "endpoints": 244,
+  "entities": 56
+ },
+ "plausible": {
+  "about": "Plausible: Elixir, Phoenix, Ecto",
+  "endpoints": 246,
+  "entities": 62
+ },
+ "bookstack": {
+  "about": "BookStack: PHP, Laravel",
+  "entities": 47
+ },
+ "nopcommerce": {
+  "about": "nopCommerce: .NET, large shop database",
+  "entities": 198
+ },
+ "petclinic-kotlin": {
+  "about": "Spring Petclinic in Kotlin",
+  "endpoints": 17,
+  "entities": 7
+ }
+}

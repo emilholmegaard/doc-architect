@@ -8,6 +8,7 @@ import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -193,7 +194,8 @@ public class SqlMigrationScanner extends AbstractRegexScanner {
         List<Relationship> relationships = new ArrayList<>();
 
         // Find all SQL migration files
-        List<Path> sqlFiles = context.findFiles(PATTERN_ALL_SQL).toList();
+        List<Path> sqlFiles = context.findFiles(PATTERN_ALL_SQL)
+            .filter(file -> !isUndo(file) && !hasSchema(file, context.rootPath())).toList();
 
         if (sqlFiles.isEmpty()) {
             log.warn("No SQL migration files found in project");
@@ -221,6 +223,21 @@ public class SqlMigrationScanner extends AbstractRegexScanner {
             relationships,
             List.of()  // No warnings
         );
+    }
+
+    /** Files that take a migration back create the tables that it removed. */
+    private static boolean isUndo(Path file) {
+        return file.getFileName().toString().matches("(?i)(.*[._])?down\\.sql");
+    }
+
+    /** Prisma and Diesel have the current tables in a schema. Their migrations also have the tables that are gone. */
+    private static boolean hasSchema(Path file, Path root) {
+        for (Path directory = file.getParent(); directory != null && directory.startsWith(root); directory = directory.getParent()) {
+            if (Files.exists(directory.resolve("schema.prisma")) || Files.exists(directory.resolve("diesel.toml"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

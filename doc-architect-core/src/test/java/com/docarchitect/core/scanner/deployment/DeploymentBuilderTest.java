@@ -37,6 +37,10 @@ class DeploymentBuilderTest extends ScannerTestBase {
         """;
 
     private Deployment deployment() {
+        return deployment(Map.of());
+    }
+
+    private Deployment deployment(Map<Path, String> repositories) {
         List<Component> components = new ArrayList<>();
         List<Relationship> relationships = new ArrayList<>();
         List<Dependency> dependencies = new ArrayList<>();
@@ -53,7 +57,7 @@ class DeploymentBuilderTest extends ScannerTestBase {
                 endpoints.addAll(result.apiEndpoints());
                 facts.add(result.deployment());
             });
-        ServiceDirectories directories = new ServiceDirectories(tempDir, Map.of(), components);
+        ServiceDirectories directories = new ServiceDirectories(tempDir, repositories, components);
         return DeploymentBuilder.build(context, directories, "Shop", facts, components, relationships, dependencies,
             directories.addServices(flows), endpoints);
     }
@@ -294,6 +298,59 @@ class DeploymentBuilderTest extends ScannerTestBase {
             "cache", "billing", "acme-pay.com", "Sentry");
         assertThat(connections(deployment)).contains("billing CALLS app", "billing USES db", "app USES db", "app USES history",
             "app USES cache", "worker USES db", "worker USES cache");
+    }
+
+    @Test
+    void build_withComposeVariables_resolvesThem() throws IOException {
+        createFile(".env", "CART_HOST=cart\nCART_ADDR=${CART_HOST}:${CART_PORT}\nCART_PORT=7070\nSTORE_IMAGE=valkey/valkey:8\n");
+        createFile("settings/cart.env", "STORE=redis://store:6379");
+        createFile("proxy/nginx.conf", "# proxy_pass http://store;\nproxy_pass http://web:80;");
+        createFile("docker-compose.yml", """
+            x-defaults: &defaults
+              image: example/shop-jobs:1
+              environment: {STORE_HOST: store}
+            services:
+              web:
+                image: example/web:1
+                environment: [CART_ADDR, UNKNOWN]
+              cart: {image: example/cart:1, env_file: settings/cart.env}
+              store: {image: "${STORE_IMAGE}"}
+              proxy: {image: "nginx:${NGINX:-1.27}", volumes: ["./proxy/nginx.conf:/etc/nginx/nginx.conf:ro"]}
+              jobs: *defaults
+              jobs-mail: {<<: *defaults, command: mail}
+              jobs-index: {<<: *defaults, command: index}
+            """);
+
+        Deployment deployment = deployment();
+
+        assertThat(containers(deployment)).containsExactlyInAnyOrder("web: SERVICE web", "cart: SERVICE cart", "store: CACHE Redis",
+            "proxy: API_GATEWAY nginx", "jobs: SERVICE shop-jobs");
+        assertThat(connections(deployment)).containsExactlyInAnyOrder("web CALLS cart", "cart USES store", "proxy CALLS web",
+            "jobs USES store");
+        assertThat(deployment.containers()).filteredOn(container -> container.name().equals("jobs")).first()
+            .extracting(Component::description).isEqualTo("3 containers with the same image: jobs, jobs-index, jobs-mail");
+    }
+
+    @Test
+    void build_withSeveralRepositories_findsHostsInCode() throws IOException {
+        createFile("deploy/docker-compose.yml", """
+            services:
+              web: {image: example/web:1}
+              orders: {image: example/orders:1}
+              orders-db: {image: example/orders-db:1}
+            """);
+        createFile("web/.git/HEAD", "");
+        createFile("web/package.json", "{\"name\": \"web\", \"scripts\": {\"start\": \"x\"}, \"dependencies\": {\"express\": \"4\"}}");
+        createFile("web/api/endpoints.js", "// http://orders-db\nconst url = util.format('http://orders%s/list', domain);");
+        createFile("orders/.git/HEAD", "");
+        createFile("orders/cmd/app/main.go",
+            "package main\nfunc main() {\n  dsn := \"user:pw@tcp(orders-db:3306)/x\"\n  http.ListenAndServe(dsn, nil)\n}");
+
+        Deployment deployment = deployment(Map.of(tempDir.resolve("web"), "web", tempDir.resolve("orders"), "orders"));
+
+        assertThat(connections(deployment)).containsExactlyInAnyOrder("web CALLS orders", "orders USES orders-db");
+        assertThat(deployment.containers()).extracting(container -> container.metadata().get(Deployment.REPOSITORY))
+            .containsExactly("orders", null, "web");
     }
 
     @Test
