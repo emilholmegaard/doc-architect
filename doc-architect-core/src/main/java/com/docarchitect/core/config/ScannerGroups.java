@@ -101,6 +101,7 @@ public final class ScannerGroups {
         Map.entry("php", List.of(
             "composer-dependencies",
             "php-services",
+            "laravel-deployment",
             "php-internal-dependencies",
             "laravel-api",
             "symfony-api",

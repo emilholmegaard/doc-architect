@@ -77,6 +77,7 @@ public class ComposerDependencyScanner extends AbstractJacksonScanner {
     private static final String DEFAULT_SOURCE_COMPONENT = "unknown";
     private static final String COMPONENT_DESCRIPTION_PREFIX = "Composer project: ";
     private static final String COMPONENT_TECH = "composer";
+    private static final Set<String> TEMPLATES = Set.of("laravel/laravel", "symfony/skeleton", "symfony/website-skeleton");
 
     @Override
     public String getId() {
@@ -168,7 +169,7 @@ public class ComposerDependencyScanner extends AbstractJacksonScanner {
         if (name != null) {
             String[] nameParts = splitPackageName(name);
             String vendor = nameParts[0];
-            String packageName = nameParts[1];
+            String packageName = sourceName(name, composerFile);
 
             Component component = new Component(
                 IdGenerator.generate("composer", vendor, packageName),
@@ -187,13 +188,19 @@ public class ComposerDependencyScanner extends AbstractJacksonScanner {
         }
 
         // Use package name as source component ID, or default if not available
-        String sourceComponentId = name != null ? splitPackageName(name)[1] : DEFAULT_SOURCE_COMPONENT;
+        String sourceComponentId = name != null ? sourceName(name, composerFile) : DEFAULT_SOURCE_COMPONENT;
 
         // Extract production dependencies
         extractDependencies(root, KEY_REQUIRE, sourceComponentId, SCOPE_COMPILE, dependencies);
 
         // Extract development dependencies
         extractDependencies(root, KEY_REQUIRE_DEV, sourceComponentId, SCOPE_TEST, dependencies);
+    }
+
+    /** Returns the name of a project. New applications have the name of their template, which says nothing. */
+    private String sourceName(String name, Path composerFile) {
+        Path directory = composerFile.toAbsolutePath().getParent().getFileName();
+        return TEMPLATES.contains(name) && directory != null ? directory.toString() : splitPackageName(name)[1];
     }
 
     /**

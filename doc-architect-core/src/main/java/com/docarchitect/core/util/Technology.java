@@ -97,12 +97,16 @@ public record Technology(String name, ComponentType type) {
         image("slack[-_/]?(sdk|api|bolt|go)|@slack/|slack-go/", "Slack", ComponentType.EXTERNAL),
         image("/boto3$|/aws-sdk|@aws-sdk/|software\\.amazon\\.awssdk|com\\.amazonaws|awssdk\\.(?!extensions)",
             "Amazon Web Services", ComponentType.EXTERNAL),
-        image("com\\.google\\.cloud/|@google-cloud/|/google-cloud-|cloud\\.google\\.com/go", "Google Cloud", ComponentType.EXTERNAL),
+        image("com\\.google\\.cloud/|^google/cloud-|@google-cloud/|/google-cloud-|cloud\\.google\\.com/go", "Google Cloud", ComponentType.EXTERNAL),
         image("azure[.-]storage|@azure/storage", "Azure Storage", ComponentType.EXTERNAL),
-        image("/openai$|openai-java|sashabaranov/", "OpenAI", ComponentType.EXTERNAL),
+        image("/openai$|^openai-php/|openai-java|sashabaranov/", "OpenAI", ComponentType.EXTERNAL),
         image("/anthropic$|@anthropic-ai/|anthropic-java", "Anthropic", ComponentType.EXTERNAL),
         image("firebase-admin", "Firebase", ComponentType.EXTERNAL),
         image("sentry", "Sentry", ComponentType.EXTERNAL),
+        image("mailgun", "Mailgun", ComponentType.EXTERNAL),
+        image("postmark", "Postmark", ComponentType.EXTERNAL),
+        image("flysystem-aws-s3", "Amazon S3", ComponentType.EXTERNAL),
+        image("microsoft[.-]graph", "Microsoft Graph", ComponentType.EXTERNAL),
         image("spring-boot-starter-mail|/nodemailer$|/mailkit$|/emails$|/fastapi-mail$", "Mail server", ComponentType.EXTERNAL));
 
     private static final Pattern TEST_LIBRARIES = Pattern.compile("test|mock|embed|fake|stub|eslint|@types/|health");

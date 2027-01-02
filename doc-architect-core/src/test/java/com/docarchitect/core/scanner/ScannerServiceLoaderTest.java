@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>Duplicate scanner IDs</li>
  * </ul>
  *
- * <p>Expected scanner count: 67 scanners
+ * <p>Expected scanner count: 68 scanners
  * <ul>
  *   <li>12 Java/JVM scanners (Maven, Gradle, Spring Components, Spring REST, JAX-RS, JPA, MongoDB, Kafka, Kafka Streams, RabbitMQ, HTTP Client, gRPC Service)</li>
  *   <li>8 Python scanners (Pip/Poetry, Django Apps, FastAPI, Flask, SQLAlchemy, Django ORM, Celery, Faust)</li>
@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>6 PHP scanners (Composer, Laravel API, Symfony API, Eloquent Models, Doctrine Entities, Internal Dependencies)</li>
  *   <li>4 Ruby scanners (Bundler, Rails API, Rails Route, Sidekiq)</li>
  *   <li>7 Schema & Cross-Cutting scanners (GraphQL, Avro, Protobuf, SQL, npm, Express, REST Event Flow)</li>
- *   <li>10 scanners for what runs (Docker, Kubernetes, .NET Aspire, and services in Java, Python, .NET, Go, JavaScript, PHP and Ruby)</li>
+ *   <li>11 scanners for what runs (Docker, Kubernetes, Laravel, .NET Aspire, and services in Java, Python, .NET, Go, JavaScript, PHP and Ruby)</li>
  * </ul>
  *
  * @see Scanner
@@ -50,7 +50,7 @@ class ScannerServiceLoaderTest {
      * Expected number of scanner implementations.
      * Update this constant when adding new scanners.
      */
-    private static final int EXPECTED_SCANNER_COUNT = 67;
+    private static final int EXPECTED_SCANNER_COUNT = 68;
 
     @Test
     void serviceLoader_discoversAllRegisteredScanners() {

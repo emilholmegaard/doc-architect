@@ -13,7 +13,7 @@ import java.util.Set;
  */
 public class PhpServiceScanner extends AbstractServiceScanner {
 
-    private static final List<Marker> LARAVEL = List.of(marker("artisan|Illuminate", Kind.SERVICE, "Laravel"));
+    private static final List<Marker> LARAVEL = List.of(marker("artisan|Illuminate|LARAVEL_START", Kind.SERVICE, "Laravel"));
     private static final List<Marker> SYMFONY = List.of(marker("Symfony|Kernel", Kind.SERVICE, "Symfony"));
 
     @Override

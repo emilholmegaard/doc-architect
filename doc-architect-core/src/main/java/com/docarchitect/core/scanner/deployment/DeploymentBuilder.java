@@ -162,8 +162,10 @@ public final class DeploymentBuilder {
         builder.addDeclaredLinks(facts);
         builder.addConfiguredLinks();
         builder.addCalls();
+        builder.addResources(facts);
         builder.addMessages();
         builder.addStoresAndExternalSystems();
+        builder.addProcesses(facts);
         builder.markEntryPoints();
         return builder.result();
     }
@@ -533,16 +535,78 @@ public final class DeploymentBuilder {
             .collect(Collectors.toCollection(() -> new TreeSet<>(Comparator.comparing(Technology::name))));
     }
 
+    private List<Node> nodesIn(String directory) {
+        Path path = root.resolve(directory).normalize();
+        return codeNodes().filter(node -> node.directory.equals(path)).toList();
+    }
+
+    /** Adds what the configuration of the code says, which is more exact than its libraries. */
+    private void addResources(List<DeploymentFacts> facts) {
+        facts.stream().flatMap(deployment -> deployment.resources().stream()).forEach(resource ->
+            nodesIn(resource.directory()).forEach(node -> {
+                if (resource.type() == ComponentType.EXTERNAL) {
+                    link(node, shared(resource.name(), resource.type(), resource.technology()), RelationshipType.USES, null, null);
+                    return;
+                }
+                Technology technology = new Technology(resource.technology(), resource.type());
+                boolean isReplaced = technology.isEmbedded() && nodes.values().stream().anyMatch(other -> isLinked(node, other)
+                    && other.type == ComponentType.DATABASE && new Technology(other.technology, other.type).isRelational());
+                if (!isReplaced) {
+                    link(node, store(node, resource), RelationshipType.USES, null, null);
+                }
+            }));
+    }
+
+    private Node store(Node node, DeploymentFacts.Resource resource) {
+        List<Node> declared = nodes.values().stream()
+            .filter(other -> other.source != null && resource.technology().equals(other.technology)).toList();
+        if (!declared.isEmpty()) {
+            return declared.stream().filter(other -> resource.name() != null && other.id.equals(key(resource.name()))).findFirst()
+                .or(() -> declared.stream().filter(other -> isLinked(node, other)).findFirst())
+                .orElseGet(() -> closest(node, declared));
+        }
+        if (resource.name() == null) {
+            return shared(resource.type() == ComponentType.DATABASE ? node.name + " database" : resource.technology(),
+                resource.type(), resource.technology());
+        }
+        // Another service can use the same name for its own database
+        String name = nodes.containsKey(key(resource.name())) ? node.name + " " + resource.name() : resource.name();
+        return shared(name, resource.type(), resource.technology());
+    }
+
+    /** Adds processes with the same code as a service. They use its main database, and the servers for queues. */
+    private void addProcesses(List<DeploymentFacts> facts) {
+        facts.stream().flatMap(deployment -> deployment.processes().stream()).forEach(process -> {
+            List<Node> services = nodesIn(process.directory());
+            // Deployment files that start the code more than once already say which processes there are
+            if (services.size() != 1) {
+                return;
+            }
+            Node service = services.getFirst();
+            Node node = shared(service.name + " " + process.name(), ComponentType.SERVICE, process.technology());
+            if (process.isServer()) {
+                link(service, node, RelationshipType.CALLS, null, "HTTP");
+                return;
+            }
+            List<Node> stores = links.keySet().stream().filter(link -> link.source().equals(service.id))
+                .map(link -> nodes.get(link.target())).filter(target -> STORES.contains(target.type)).distinct().toList();
+            Stream.concat(stores.stream().filter(store -> store.type == ComponentType.DATABASE).limit(1),
+                    stores.stream().filter(store -> store.type != ComponentType.DATABASE))
+                .forEach(store -> link(node, store, RelationshipType.USES, null, null));
+        });
+    }
+
     private void addStoresAndExternalSystems() {
         for (Node node : codeNodes().toList()) {
             Set<Technology> technologies = technologies(node);
             addRelationalDatabase(node, technologies.stream().filter(Technology::isRelational).toList());
             technologies.stream().filter(technology -> !technology.isRelational()).forEach(technology -> {
-                List<Node> candidates = nodes.values().stream().filter(other -> technology.name().equals(other.technology))
-                    .filter(other -> other.source != null || !technology.name().equals("MongoDB")).toList();
-                if (candidates.stream().anyMatch(other -> isLinked(node, other))) {
+                List<Node> same = nodes.values().stream().filter(other -> technology.name().equals(other.technology)).toList();
+                if (same.stream().anyMatch(other -> isLinked(node, other))) {
                     return;
                 }
+                List<Node> candidates = same.stream()
+                    .filter(other -> other.source != null || !technology.name().equals("MongoDB")).toList();
                 if (technology.type() == ComponentType.EXTERNAL) {
                     link(node, shared(technology.name(), technology.type(), null), RelationshipType.USES, null, null);
                 } else if (candidates.isEmpty()) {
@@ -561,7 +625,8 @@ public final class DeploymentBuilder {
         // A database that was only found in the code of another service isn't shared with that service
         List<Node> databases = nodes.values().stream()
             .filter(other -> other.type == ComponentType.DATABASE && other.source != null).toList();
-        boolean isKnown = databases.stream().filter(database -> isLinked(node, database))
+        boolean isKnown = nodes.values().stream()
+            .filter(other -> other.type == ComponentType.DATABASE && isLinked(node, other))
             .anyMatch(database -> new Technology(database.technology, database.type).isRelational());
         if (drivers.isEmpty() || isKnown) {
             return;

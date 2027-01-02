@@ -11,12 +11,14 @@ import com.docarchitect.core.model.RelationshipType;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /**
@@ -39,6 +41,11 @@ final class C4Diagram {
         """;
     private static final String USER = "user([\"<b>User</b>\"]):::person";
     private static final int MAX_PARTS = 40;
+    private static final int MAX_GROUPS = 24;
+    private static final int MAX_GROUP_ARROWS = 40;
+    /** With more external systems than this, those of the same service share one arrow. */
+    private static final int MAX_SINGLE_EXTERNAL_SYSTEMS = 8;
+    private static final int EXTERNAL_SYSTEMS_PER_COLUMN = 5;
     private static final Map<ComponentType, String> COUNTED = new LinkedHashMap<>();
 
     static {
@@ -132,7 +139,14 @@ final class C4Diagram {
             appendExternalCaller(sb, caller);
             line(sb, externalId(caller) + " -->|HTTP| system");
         });
-        deployment.containers().stream().filter(container -> container.type() == ComponentType.EXTERNAL).forEach(external -> {
+        List<Component> externals =
+            deployment.containers().stream().filter(container -> container.type() == ComponentType.EXTERNAL).toList();
+        if (externals.size() > MAX_SINGLE_EXTERNAL_SYSTEMS) {
+            appendExternalSystems(sb, "systems", "External systems", externals);
+            line(sb, "system -->|Uses| systems");
+            return end(sb);
+        }
+        externals.forEach(external -> {
             appendContainer(sb, external);
             boolean isCalled = deployment.relationships().stream().anyMatch(relationship ->
                 relationship.targetId().equals(external.id()) && relationship.type() == RelationshipType.CALLS);
@@ -160,8 +174,12 @@ final class C4Diagram {
         deployment.containers().stream().filter(container -> container.type() != ComponentType.EXTERNAL)
             .forEach(container -> appendContainer(sb, container));
         line(sb, "end");
+        Map<String, List<Component>> grouped = externalSystemsByUser();
+        Set<String> inGroups = grouped.values().stream().flatMap(List::stream).map(Component::id).collect(Collectors.toSet());
         deployment.containers().stream().filter(container -> container.type() == ComponentType.EXTERNAL)
-            .forEach(container -> appendContainer(sb, container));
+            .filter(container -> !inGroups.contains(container.id())).forEach(container -> appendContainer(sb, container));
+        grouped.forEach((user, systems) ->
+            appendExternalSystems(sb, "systems_" + id(user), "External systems of " + containers.get(user).name(), systems));
         externalCallers.keySet().forEach(caller -> appendExternalCaller(sb, caller));
 
         deployment.containers().stream().filter(C4Diagram::isEntryPoint)
@@ -169,10 +187,38 @@ final class C4Diagram {
         externalCallers.forEach((caller, receiver) -> line(sb, externalId(caller) + " -->|HTTP| " + id(receiver)));
         deployment.relationships().stream()
             .filter(relationship -> containers.containsKey(relationship.sourceId()) && containers.containsKey(relationship.targetId()))
+            .filter(relationship -> !inGroups.contains(relationship.targetId()))
             .limit(DependencyDiagram.MAX_EDGES).forEach(relationship -> appendRelationship(sb, relationship));
+        grouped.keySet().forEach(user -> line(sb, id(user) + " --> systems_" + id(user)));
         line(sb, "style system fill:none,stroke:#888,stroke-dasharray:5 5");
         return end(sb) + (containers.values().stream().anyMatch(container -> container.type() == ComponentType.MESSAGE_BROKER)
             ? "\nDashed arrows are messages.\n" : "");
+    }
+
+    /** Finds services with many external systems that no other service uses. Single arrows would make the diagram very wide. */
+    private Map<String, List<Component>> externalSystemsByUser() {
+        Map<String, Set<String>> users = new TreeMap<>();
+        deployment.relationships().forEach(relationship ->
+            users.computeIfAbsent(relationship.targetId(), key -> new TreeSet<>()).add(relationship.sourceId()));
+        Map<String, List<Component>> systems = deployment.containers().stream()
+            .filter(container -> container.type() == ComponentType.EXTERNAL && users.getOrDefault(container.id(), Set.of()).size() == 1)
+            .collect(Collectors.groupingBy(container -> users.get(container.id()).iterator().next(), TreeMap::new, Collectors.toList()));
+        systems.entrySet().removeIf(entry ->
+            entry.getValue().size() <= MAX_SINGLE_EXTERNAL_SYSTEMS || !containers.containsKey(entry.getKey()));
+        return systems;
+    }
+
+    /** Draws external systems in a block. Invisible links put them below each other. */
+    private static void appendExternalSystems(StringBuilder sb, String id, String title, List<Component> systems) {
+        line(sb, "subgraph " + id + "[\"" + MermaidGenerator.escape(title) + "\"]");
+        systems.forEach(system -> appendContainer(sb, system));
+        for (int i = 1; i < systems.size(); i++) {
+            if (i % EXTERNAL_SYSTEMS_PER_COLUMN != 0) {
+                line(sb, id(systems.get(i - 1).id()) + " ~~~ " + id(systems.get(i).id()));
+            }
+        }
+        line(sb, "end");
+        line(sb, "style " + id + " fill:none,stroke:#888");
     }
 
     private static void appendRelationship(StringBuilder sb, Relationship relationship) {
@@ -242,6 +288,13 @@ final class C4Diagram {
     }
 
     private void appendParts(StringBuilder sb, Component container, List<Component> parts) {
+        if (parts.size() > MAX_PARTS) {
+            Map<String, List<Component>> groups = PartGroups.byDirectory(parts, MAX_GROUPS);
+            if (groups.size() > 1) {
+                appendGroups(sb, container, parts.size(), groups);
+                return;
+            }
+        }
         List<Component> shown = parts.stream()
             .sorted(Comparator.comparing(Component::name)).limit(MAX_PARTS).toList();
         sb.append("## ").append(container.name()).append("\n\n```mermaid\nflowchart TB\n");
@@ -267,6 +320,54 @@ final class C4Diagram {
             sb.append("The diagram shows ").append(shown.size()).append(" of ").append(parts.size())
                 .append(" parts. The component catalog has all of them.\n\n");
         }
+    }
+
+    /** Draws the directories of a large service, and the dependencies between them. */
+    private void appendGroups(StringBuilder sb, Component container, int partCount, Map<String, List<Component>> groups) {
+        sb.append("## ").append(container.name()).append("\n\n```mermaid\nflowchart TB\n");
+        line(sb, "subgraph container[\"" + MermaidGenerator.escape(container.name()) + "\"]");
+        String prefix = commonDirectory(groups.keySet());
+        Map<String, String> ids = new HashMap<>();
+        int number = 0;
+        for (Map.Entry<String, List<Component>> group : groups.entrySet()) {
+            String id = "g" + number++;
+            group.getValue().forEach(part -> ids.put(part.id(), id));
+            String name = group.getKey().length() <= prefix.length() ? "Other parts" : group.getKey().substring(prefix.length());
+            boolean hasOwnGroups = groups.keySet().stream().anyMatch(other -> other.startsWith(group.getKey() + "/"));
+            String count = group.getValue().size() + (group.getValue().size() == 1 ? " part" : " parts");
+            line(sb, id + "[\"" + label(hasOwnGroups && !name.equals("Other parts") ? name + " (other)" : name, null, count)
+                + "\"]:::component");
+        }
+        line(sb, "end");
+        Map<String, Long> arrows = model.relationships().stream()
+            .filter(relationship -> relationship.type() != RelationshipType.IMPORTS)
+            .filter(relationship -> ids.containsKey(relationship.sourceId()) && ids.containsKey(relationship.targetId()))
+            .filter(relationship -> !ids.get(relationship.sourceId()).equals(ids.get(relationship.targetId())))
+            .collect(Collectors.groupingBy(relationship ->
+                ids.get(relationship.sourceId()) + " --> " + ids.get(relationship.targetId()), TreeMap::new, Collectors.counting()));
+        arrows.entrySet().stream()
+            .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+            .limit(MAX_GROUP_ARROWS).forEach(arrow -> line(sb, arrow.getKey()));
+        line(sb, "style container fill:none,stroke:#888,stroke-dasharray:5 5");
+        sb.append(STYLES).append("```\n\n");
+        sb.append("The ").append(partCount).append(" parts are grouped by directory");
+        sb.append(prefix.isEmpty() ? "" : " in `" + prefix.substring(0, prefix.length() - 1) + "`").append(". ");
+        if (arrows.size() > MAX_GROUP_ARROWS) {
+            sb.append("The diagram shows the ").append(MAX_GROUP_ARROWS).append(" strongest of ").append(arrows.size())
+                .append(" connections. ");
+        }
+        sb.append("The component catalog has all parts.\n\n");
+    }
+
+    /** Returns the directory that all groups are in, with a slash at the end, or an empty text. */
+    private static String commonDirectory(Set<String> directories) {
+        String common = directories.iterator().next() + "/";
+        for (String directory : directories) {
+            while (!(directory + "/").startsWith(common)) {
+                common = common.substring(0, common.lastIndexOf('/', common.length() - 2) + 1);
+            }
+        }
+        return common;
     }
 
     // ==================== Elements ====================

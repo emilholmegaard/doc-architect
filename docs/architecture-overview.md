@@ -145,6 +145,7 @@ common: host names and ports in configuration, HTTP clients in code, and topics 
 
 Limits:
 
+- Services with more than 40 parts have a component diagram of their directories. Smaller ones show each part.
 - Helm templates and Terraform aren't read. See [Kubernetes](scanners.md#kubernetes) for what is read there.
 - Addresses that are only known at run time can't be found.
 - Without a deployment file, each service with a database driver gets its own database, also if they share one.
