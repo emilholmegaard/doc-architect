@@ -1,5 +1,6 @@
 package com.docarchitect.core.scanner.base;
 
+import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.scanner.Scanner;
 import com.docarchitect.core.scanner.ScanContext;
@@ -231,5 +232,18 @@ public abstract class AbstractScanner implements Scanner {
     protected static List<MessageFlow> foundIn(ScanContext context, Path file, List<MessageFlow> flows) {
         String path = AbstractPackageDependencyScanner.relativePath(context, file);
         return flows.stream().map(flow -> flow.foundIn(path)).toList();
+    }
+
+    /**
+     * Adds the file to the entities that were found in it.
+     *
+     * @param context scan context
+     * @param file scanned file
+     * @param entities entities of all files so far, which are changed
+     * @param from number of entities before the file was read
+     */
+    protected static void addSource(ScanContext context, Path file, List<DataEntity> entities, int from) {
+        String path = AbstractPackageDependencyScanner.relativePath(context, file);
+        entities.subList(from, entities.size()).replaceAll(entity -> entity.source() == null ? entity.withSource(path) : entity);
     }
 }

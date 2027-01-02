@@ -165,7 +165,9 @@ public class AvroSchemaScanner extends AbstractJacksonScanner {
 
         for (Path schemaFile : schemaFiles) {
             try {
+                int before = dataEntities.size();
                 parseSchemaFile(schemaFile, dataEntities, messageFlows);
+                addSource(context, schemaFile, dataEntities, before);
             } catch (Exception e) {
                 log.error("Failed to parse Avro schema: {}", schemaFile, e);
                 return failedResult(List.of("Failed to parse Avro schema: " + schemaFile + " - " + e.getMessage()));

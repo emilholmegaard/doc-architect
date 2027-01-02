@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -78,18 +79,28 @@ public class KotlinJpaScanner extends AbstractScanner {
     @Override
     public ScanResult scan(ScanContext context) {
         List<Type> types = new ArrayList<>();
+        Map<Type, Path> files = new IdentityHashMap<>();
         for (Path file : context.findFiles(KOTLIN_FILES).sorted().toList()) {
             try {
                 String content = readFileContent(file);
                 if (content.contains(".persistence.")) {
-                    types.addAll(JvmAnnotations.read(content));
+                    for (Type type : JvmAnnotations.read(content)) {
+                        types.add(type);
+                        files.put(type, file);
+                    }
                 }
             } catch (IOException e) {
                 log.debug("Failed to read {}: {}", file, e.getMessage());
             }
         }
         Entities entities = new Entities(types);
-        types.stream().filter(Entities::isEntity).forEach(entities::read);
+        for (Type type : types) {
+            if (Entities.isEntity(type)) {
+                int before = entities.tables.size();
+                entities.read(type);
+                addSource(context, files.get(type), entities.tables, before);
+            }
+        }
         log.info("Found {} JPA entities in Kotlin", entities.tables.size());
         return buildSuccessResult(List.of(), List.of(), List.of(), List.of(), entities.tables, entities.relationships.stream().distinct().toList(), List.of());
     }

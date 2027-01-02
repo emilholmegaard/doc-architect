@@ -186,7 +186,9 @@ public class ProtobufSchemaScanner extends AbstractRegexScanner {
 
         for (Path protoFile : protoFiles) {
             try {
+                int before = dataEntities.size();
                 parseProtoFile(protoFile, apiEndpoints, dataEntities);
+                addSource(context, protoFile, dataEntities, before);
             } catch (Exception e) {
                 log.error("Failed to parse Protobuf schema: {}", protoFile, e);
                 warnings.add("Failed to parse Protobuf schema: " + protoFile.getFileName() + " - " + e.getMessage());

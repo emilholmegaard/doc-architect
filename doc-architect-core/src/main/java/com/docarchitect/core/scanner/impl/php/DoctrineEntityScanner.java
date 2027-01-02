@@ -7,6 +7,7 @@ import com.docarchitect.core.scanner.ApplicabilityStrategies;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.base.AbstractScanner;
 import com.docarchitect.core.scanner.base.SourceText;
 import com.docarchitect.core.scanner.impl.php.PhpClasses.Annotation;
@@ -17,6 +18,7 @@ import com.docarchitect.core.util.Technologies;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -114,18 +116,28 @@ public class DoctrineEntityScanner extends AbstractScanner {
     @Override
     public ScanResult scan(ScanContext context) {
         Map<String, PhpClass> classes = new LinkedHashMap<>();
+        Map<String, Path> files = new HashMap<>();
         for (Path file : context.findFiles(PHP_FILES).sorted().toList()) {
             try {
                 String content = readFileContent(file);
                 if (MAPPING.matcher(content).find()) {
-                    PhpClasses.read(content).forEach(type -> classes.putIfAbsent(type.fullName(), type));
+                    PhpClasses.read(content).forEach(type -> {
+                        classes.putIfAbsent(type.fullName(), type);
+                        files.putIfAbsent(type.fullName(), file);
+                    });
                 }
             } catch (IOException | RuntimeException e) {
                 log.warn("Failed to read Doctrine entity: {} - {}", file, e.toString());
             }
         }
         Mapping mapping = new Mapping(classes);
-        classes.values().stream().filter(Mapping::isEntity).forEach(mapping::read);
+        for (PhpClass type : classes.values()) {
+            if (Mapping.isEntity(type)) {
+                mapping.read(type);
+                String path = AbstractPackageDependencyScanner.relativePath(context, files.get(type.fullName()));
+                mapping.entities.replaceAll((name, entity) -> entity.source() == null ? entity.withSource(path) : entity);
+            }
+        }
         log.info("Found {} Doctrine entities and {} relationships", mapping.entities.size(), mapping.relationships.size());
         return buildSuccessResult(List.of(), List.of(), List.of(), List.of(), List.copyOf(mapping.entities.values()), mapping.relationships, List.of());
     }

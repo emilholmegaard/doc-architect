@@ -192,7 +192,9 @@ public class GraphQLScanner extends AbstractRegexScanner {
 
                 // Performance logging
                 long startTime = System.currentTimeMillis();
+                int before = dataEntities.size();
                 parseSchemaFile(schemaFile, apiEndpoints, dataEntities);
+                addSource(context, schemaFile, dataEntities, before);
                 long duration = System.currentTimeMillis() - startTime;
 
                 if (duration > 1000) {
