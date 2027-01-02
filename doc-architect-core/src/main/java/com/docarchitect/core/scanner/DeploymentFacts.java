@@ -32,6 +32,9 @@ public record DeploymentFacts(
     /** Metadata key for the names that other containers use to reach a container, separated by commas. */
     public static final String HOSTS = "hosts";
 
+    /** Metadata key for the service of a cloud that runs a container, such as "AWS Lambda". */
+    public static final String PLATFORM = "platform";
+
     /** What a file says about the service or library it belongs to. */
     public enum Kind {
         /** A framework shows that this is a service or an app. */

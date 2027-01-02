@@ -209,9 +209,13 @@ public final class DeploymentBuilder {
                 .map(path -> root.resolve(path).normalize()).findFirst();
             ComponentType type = same.stream().map(Component::type).filter(t -> t != ComponentType.UNKNOWN).findFirst()
                 .orElse(ComponentType.UNKNOWN);
+            String platform = same.stream().map(container -> container.metadata().get(DeploymentFacts.PLATFORM)).filter(text -> text != null).findFirst().orElse(null);
             Node node;
             if (type != ComponentType.UNKNOWN) {
-                node = new Node(first.name(), type, image);
+                // One file can name the product, while another one only has the project's own image
+                String product = same.stream().filter(container -> container.type() == type).map(Component::technology)
+                    .filter(text -> text != null).findFirst().orElse(image);
+                node = new Node(first.name(), type, product);
                 directory.flatMap(path -> unit(units, path)).ifPresent(unit -> use(node, unit));
             } else {
                 Optional<RunnableCode> unit = directory.flatMap(path -> unit(units, path))
@@ -225,11 +229,11 @@ public final class DeploymentBuilder {
                     use(node, unit.get());
                 } else {
                     String description = image == null ? first.name() : image;
-                    if (Technology.isTool(description) || Technology.isTool(first.name()) || image == null && directory.isEmpty()) {
+                    if (Technology.isTool(description) || Technology.isTool(first.name()) || image == null && directory.isEmpty() && platform == null) {
                         return;
                     }
                     Technology technology = Technology.ofImage(description).filter(known -> image != null || isProduct(first.name()))
-                        .orElse(new Technology(image == null ? "Docker" : Technology.imageName(image),
+                        .orElse(new Technology(platform != null ? platform : image == null ? "Docker" : Technology.imageName(image),
                             DATABASE_NAME.matcher(key(first.name())).find() ? ComponentType.DATABASE : ComponentType.SERVICE));
                     node = new Node(first.name(), technology.type(), technology.name());
                     if (technology.type() == ComponentType.SERVICE) {
@@ -260,7 +264,7 @@ public final class DeploymentBuilder {
                 // One platform can run the same code twice, for example as a worker
                 .filter(other -> aliases.values().stream().noneMatch(taken -> taken == other))
                 .filter(other -> node.hasCode() ? node.directory.equals(other.directory) : isOnlyStore(node) && isOnlyStore(other)
-                    && node.technology.equals(other.technology))
+                    && family(node).equals(family(other)))
                 .findFirst().ifPresent(other -> {
                     merged.add(node);
                     aliases.put(node.id, other);
@@ -293,7 +297,12 @@ public final class DeploymentBuilder {
 
     private boolean isOnlyStore(Node node) {
         return STORES.contains(node.type) && node.technology != null && nodes.values().stream()
-            .filter(other -> other.platform == node.platform && node.technology.equals(other.technology)).count() == 1;
+            .filter(other -> other.platform == node.platform && other.technology != null && family(node).equals(family(other))).count() == 1;
+    }
+
+    /** MariaDB often stands in for MySQL on a developer's computer. */
+    private static String family(Node node) {
+        return "MariaDB".equals(node.technology) ? "MySQL" : node.technology;
     }
 
     private Node named(String name) {
@@ -688,7 +697,7 @@ public final class DeploymentBuilder {
                 }
                 List<Node> candidates = same.stream()
                     .filter(other -> other.source != null || !technology.name().equals("MongoDB")).toList();
-                if (technology.type() == ComponentType.EXTERNAL) {
+                if (technology.type() == ComponentType.EXTERNAL && candidates.isEmpty()) {
                     link(node, shared(technology.name(), technology.type(), null), RelationshipType.USES, null, null);
                 } else if (candidates.isEmpty()) {
                     // Services usually have their own document database, but share the rest
@@ -726,10 +735,24 @@ public final class DeploymentBuilder {
         link(node, shared(node.name + " database", ComponentType.DATABASE, technology), RelationshipType.USES, null, null);
     }
 
-    /** Services and their databases often start with the same word, such as "account-service" and "account-mongodb". */
+    /** Services and their databases often start the same, such as "account-service" and "account-mongodb". */
     private static Node closest(Node node, List<Node> candidates) {
-        String word = node.id.split("-")[0];
-        return candidates.stream().filter(candidate -> candidate.id.startsWith(word)).findFirst().orElse(candidates.getFirst());
+        Node best = candidates.getFirst();
+        for (Node candidate : candidates) {
+            int length = commonStart(node.id, candidate.id);
+            if (length > MIN_NAME_LENGTH && length > commonStart(node.id, best.id)) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    private static int commonStart(String first, String second) {
+        int length = 0;
+        while (length < Math.min(first.length(), second.length()) && first.charAt(length) == second.charAt(length)) {
+            length++;
+        }
+        return length;
     }
 
     private Node shared(String name, ComponentType type, String technology) {

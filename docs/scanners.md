@@ -84,7 +84,7 @@ Packages are named `module:package`, for example `backend:app/core`, where the m
 ## What runs
 
 The [C4 diagrams](architecture-overview.md#c4-diagrams) show what runs when the system is deployed. Each technology has a scanner that finds its
-services and apps, and three more read Docker Compose files, Kubernetes manifests and .NET Aspire hosts. All of them report the same kind of facts.
+services and apps, and four more read Docker Compose files, Kubernetes manifests, Terraform files and .NET Aspire hosts. All of them report the same kind of facts.
 DocArchitect then connects the services, so a call from a .NET service to a Java service is found like any other.
 To support another technology, add a scanner that extends `AbstractServiceScanner`.
 [ADR-029](adrs/029-deployment-model.md) explains the choices.
@@ -92,7 +92,7 @@ To support another technology, add a scanner that extends `AbstractServiceScanne
 A foreign key is shown once, from the table that has it, also if the code describes it from both sides. If migrations and code have the
 same tables, the migrations decide.
 
-If you choose groups, include `deployment` to read Docker Compose files and Kubernetes manifests.
+If you choose groups, include `deployment` to read Docker Compose files, Kubernetes manifests and Terraform files.
 
 ### Laravel
 
@@ -130,6 +130,24 @@ Most Laravel projects have no Docker Compose file or manifest, so their configur
   name of the workload does: only settings that it reads count. Without that code, the ConfigMap is skipped.
 - Only `stringData` of Secrets is read, and only to find host names. No values are written to the output.
 - Helm templates are skipped, because they aren't valid YAML. Save the output of `helm template` in the project to include it.
+
+### Terraform
+
+Files of Terraform and OpenTofu are read, for AWS, Azure and Google Cloud.
+
+| What is read | What it is used for |
+|--------------|---------------------|
+| Databases, caches, queues, topics, storage, and modules of the Terraform registry that create them | Databases and brokers, with the product |
+| Amazon ECS, App Runner and Lambda, Google Cloud Run and Functions, Azure Container Apps, App Service and Functions, Kubernetes workloads | What runs. The code of a function is found if it is in the project |
+| Settings of a service, through variables, outputs, local modules, secrets and parameters | Connections, if a setting has the address of a database, queue or other service |
+| Event source mappings, subscriptions and triggers | Connections between a queue and the code that reads it |
+| Load balancers, ingress settings and public access | What users can reach |
+
+- Nothing is run and no cloud is contacted. Values that are only known there are left out, such as the environment in `${var.env}-orders`.
+- Access rights don't count as a connection, because they are often wider than what the code uses.
+- The same resource for several environments is shown once. If a Compose file or manifest has the same kind of database, and each has only one,
+  it is shown once too.
+- Logs, the state of Terraform, resources of build pipelines, and queues for failed messages are left out. So are directories with tests and examples.
 
 ## Settings
 
@@ -325,4 +343,5 @@ Group: `deployment`
 |----|---------|----------|
 | `docker` | Docker Scanner | 90 |
 | `kubernetes` | Kubernetes Scanner | 91 |
+| `terraform` | Terraform Scanner | 92 |
 | `dotnet-aspire` | .NET Aspire Scanner | 90 |

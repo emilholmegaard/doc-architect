@@ -173,6 +173,7 @@ public final class ScannerGroups {
         Map.entry("deployment", List.of(
             "docker",
             "kubernetes",
+            "terraform",
             "dotnet-aspire"
         ))
     );

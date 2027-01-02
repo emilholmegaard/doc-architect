@@ -27,12 +27,12 @@ class BlindSpotsTest extends ScannerTestBase {
         createFile("src/b.swift", "func b() {}");
         createFile("src/c.swift", "func c() {}");
         createFile("web/app.ts", "import Fastify from 'fastify';");
-        createFile("infra/main.tf", "resource \"aws_s3_bucket\" \"b\" {}");
+        createFile("infra/main.bicep", "resource b 'Microsoft.Storage/storageAccounts@2023-01-01' = {}");
 
         assertThat(messages(Map.of())).containsExactly(
             "3 Swift files are not in the result. There is no scanner for Swift.",
             "Fastify (1 file): endpoints are not in the result, because there is no scanner for it.",
-            "Terraform (1 file): resources are not in the result, because there is no scanner for it.");
+            "Bicep (1 file): resources are not in the result, because there is no scanner for it.");
     }
 
     @Test
