@@ -310,12 +310,18 @@ final class C4Diagram {
             line(sb, ids.get(part.id()) + "[\"" + label(part.name(), "Component", part.technology()) + "\"]:::component");
         }
         line(sb, "end");
-        model.relationships().stream().filter(relationship -> relationship.type() != RelationshipType.IMPORTS)
+        Map<String, Long> arrows = model.relationships().stream()
+            .filter(relationship -> relationship.type() != RelationshipType.IMPORTS)
             .filter(relationship -> ids.containsKey(relationship.sourceId()) && ids.containsKey(relationship.targetId()))
-            .map(relationship -> ids.get(relationship.sourceId()) + " --> " + ids.get(relationship.targetId()))
-            .distinct().limit(DependencyDiagram.MAX_EDGES).forEach(arrow -> line(sb, arrow));
+            .filter(relationship -> !relationship.sourceId().equals(relationship.targetId()))
+            .collect(Collectors.groupingBy(relationship -> ids.get(relationship.sourceId()) + " --> "
+                + ids.get(relationship.targetId()), LinkedHashMap::new, Collectors.counting()));
+        boolean hasCircles = appendArrows(sb, arrows.keySet().stream().limit(DependencyDiagram.MAX_EDGES).toList(), arrows);
         line(sb, "style container fill:none,stroke:#888,stroke-dasharray:5 5");
         sb.append(STYLES).append("```\n\n");
+        if (hasCircles) {
+            sb.append("Red arrows connect parts that use each other, with the number of connections in each direction.\n\n");
+        }
         if (shown.size() < parts.size()) {
             sb.append("The diagram shows ").append(shown.size()).append(" of ").append(parts.size())
                 .append(" parts. The component catalog has all of them.\n\n");
@@ -345,9 +351,10 @@ final class C4Diagram {
             .filter(relationship -> !ids.get(relationship.sourceId()).equals(ids.get(relationship.targetId())))
             .collect(Collectors.groupingBy(relationship ->
                 ids.get(relationship.sourceId()) + " --> " + ids.get(relationship.targetId()), TreeMap::new, Collectors.counting()));
-        arrows.entrySet().stream()
+        List<String> shown = arrows.entrySet().stream()
             .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
-            .limit(MAX_GROUP_ARROWS).forEach(arrow -> line(sb, arrow.getKey()));
+            .limit(MAX_GROUP_ARROWS).map(Map.Entry::getKey).toList();
+        boolean hasCircles = appendArrows(sb, shown, arrows);
         line(sb, "style container fill:none,stroke:#888,stroke-dasharray:5 5");
         sb.append(STYLES).append("```\n\n");
         sb.append("The ").append(partCount).append(" parts are grouped by directory");
@@ -357,6 +364,38 @@ final class C4Diagram {
                 .append(" connections. ");
         }
         sb.append("The component catalog has all parts.\n\n");
+        if (hasCircles) {
+            sb.append("Red arrows connect directories that use each other, with the number of connections in each direction. "
+                + "[Package dependencies](../dependencies/package-dependencies.md) lists the files.\n\n");
+        }
+    }
+
+    /**
+     * Draws arrows such as "a --> b". Two parts that use each other get a single red arrow with two heads.
+     *
+     * @param shown arrows to draw
+     * @param all all arrows with the number of connections, because the way back can be too weak to be shown
+     * @return whether there are red arrows
+     */
+    private static boolean appendArrows(StringBuilder sb, List<String> shown, Map<String, Long> all) {
+        Set<String> drawn = new LinkedHashSet<>();
+        List<Integer> red = new ArrayList<>();
+        for (String arrow : shown) {
+            String[] ends = arrow.split(" --> ");
+            String back = ends[1] + " --> " + ends[0];
+            if (drawn.contains(back)) {
+                continue;
+            }
+            if (all.containsKey(back)) {
+                red.add(drawn.size());
+                line(sb, ends[0] + " <==>|" + all.get(arrow) + " / " + all.get(back) + "| " + ends[1]);
+            } else {
+                line(sb, arrow);
+            }
+            drawn.add(arrow);
+        }
+        sb.append(PackageDiagram.circularStyle(red));
+        return !red.isEmpty();
     }
 
     /** Returns the directory that all groups are in, with a slash at the end, or an empty text. */

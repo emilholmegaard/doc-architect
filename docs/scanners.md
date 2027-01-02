@@ -30,15 +30,19 @@ Directories that never hold a project's own code, such as `node_modules`, `targe
 
 ## Package dependencies
 
-Five scanners read the imports in Java, Python, C#, Go and JavaScript/TypeScript, and report which packages use each other.
+Six scanners read the imports in Java, Python, C#, Go, JavaScript/TypeScript and PHP, and report which packages use each other.
 Libraries are left out. The result is in `dependencies/package-dependencies.md`, with circular dependencies at the top.
 
 | Language | What counts as a package |
 |----------|--------------------------|
 | Java, C# | The package or namespace |
-| Go | The directory |
+| Go, PHP | The directory |
 | Python | The directory. Files in the source root and in top-level packages count on their own, such as `app/models` |
 | JavaScript, TypeScript | The directory. Files directly in `src` or the project count on their own. Path aliases come from `tsconfig.json` |
+
+Packages that use each other directly have a table of their own. It shows how many files use the other package in each direction, and
+names files of the weaker direction, because those are usually the easiest to change. In the diagrams, these packages have a red arrow with two heads. The
+C4 component diagram does the same for the parts of a service.
 
 Packages are named `module:package`, for example `backend:app/core`, where the module is the directory of the build file (in .NET, the project name).
 [ADR-021](adrs/021-package-level-dependencies.md) explains the choices.
@@ -193,6 +197,7 @@ Group: `php`
 |----|---------|----------|
 | `composer-dependencies` | Composer Dependency Scanner | 10 |
 | `php-services` | PHP Service Scanner | 80 |
+| `php-package-dependencies` | PHP Package Dependency Scanner | 80 |
 | `laravel-deployment` | Laravel Deployment Scanner | 92 |
 | `php-internal-dependencies` | PHP Internal Dependency Scanner | 70 |
 | `laravel-api` | Laravel API Scanner | 50 |

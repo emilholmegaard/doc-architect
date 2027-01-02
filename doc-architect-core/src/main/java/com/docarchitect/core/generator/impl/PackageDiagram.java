@@ -4,10 +4,12 @@ import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
 import com.docarchitect.core.util.DependencyCycles;
+import com.docarchitect.core.util.PackageUse;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,7 @@ final class PackageDiagram {
     /** Mermaid refuses diagrams with more than 500 edges. */
     private static final int MOST_EDGES = 400;
     private static final int FEW_EDGES = 10;
+    private static final int MAX_PAIRS = 30;
     /** In other languages packages are directories, and those can have a dot in their name. */
     private static final Set<String> DOTTED_NAMES = Set.of("Java", "C#");
 
@@ -45,13 +48,19 @@ final class PackageDiagram {
         if (relationships.isEmpty()) {
             return sb.append("No package dependencies found.\n").toString();
         }
-        sb.append("An arrow points to the package that is imported. Thick arrows are part of a circular dependency.\n\n");
+        sb.append("An arrow points to the package that is imported. Red arrows connect packages that use each other. "
+            + "Other thick arrows are part of a longer circle.\n\n");
         appendCycles(sb, relationships);
 
         Map<String, List<Relationship>> modules = new TreeMap<>();
         relationships.forEach(relationship ->
             modules.computeIfAbsent(module(relationship.sourceId()), id -> new ArrayList<>()).add(relationship));
-        modules.forEach((module, dependencies) -> appendModule(sb, module, dependencies));
+        modules.forEach((module, dependencies) -> {
+            // A PHP application often has its JavaScript in the same module
+            Map<String, List<Relationship>> languages = dependencies.stream().collect(Collectors.groupingBy(
+                dependency -> String.valueOf(dependency.technology()), TreeMap::new, Collectors.toList()));
+            languages.forEach((language, own) -> appendModule(sb, module, languages.size() > 1 ? " (" + language + ")" : "", own));
+        });
         return sb.toString();
     }
 
@@ -70,9 +79,44 @@ final class PackageDiagram {
             sb.append('\n');
         }
         sb.append('\n');
+        appendPairs(sb, cycles.pairs(), relationships);
     }
 
-    private static void appendModule(StringBuilder sb, String module, List<Relationship> dependencies) {
+    /** Lists the packages that use each other, with the direction that is easier to remove. */
+    private static void appendPairs(StringBuilder sb, List<DependencyCycles.Pair> pairs, List<Relationship> relationships) {
+        if (pairs.isEmpty()) {
+            return;
+        }
+        Map<Edge, String> descriptions = new HashMap<>();
+        relationships.forEach(relationship ->
+            descriptions.put(new Edge(relationship.sourceId(), relationship.targetId()), relationship.description()));
+        record Row(Edge strong, Edge weak, int strongFiles, int weakFiles) {}
+        List<Row> rows = pairs.stream().map(pair -> {
+            Edge forward = new Edge(pair.first(), pair.second());
+            Edge back = new Edge(pair.second(), pair.first());
+            int forwardFiles = PackageUse.files(descriptions.get(forward));
+            int backFiles = PackageUse.files(descriptions.get(back));
+            return forwardFiles >= backFiles ? new Row(forward, back, forwardFiles, backFiles)
+                : new Row(back, forward, backFiles, forwardFiles);
+        }).sorted(Comparator.comparingInt(Row::strongFiles).reversed().thenComparing(row -> row.strong().source())
+            .thenComparing(row -> row.strong().target())).toList();
+        sb.append("### Packages that use each other\n\n")
+            .append("Often only a few files cause the circle. They are in the last column.\n\n")
+            .append("| Package | Uses | Files | Files back | Where the circle closes |\n")
+            .append("|---------|------|-------|------------|-------------------------|\n");
+        rows.stream().limit(MAX_PAIRS).forEach(row -> sb.append("| `").append(row.strong().source()).append("` | `")
+            .append(row.strong().target()).append("` | ").append(row.strongFiles() == 0 ? "" : row.strongFiles()).append(" | ")
+            .append(row.weakFiles() == 0 ? "" : row.weakFiles()).append(" | ")
+            .append(PackageUse.examples(descriptions.get(row.weak())).stream().map(file -> "`" + file + "`")
+                .collect(Collectors.joining(", "))).append(row.weakFiles() > PackageUse.MAX_EXAMPLES ? ", ..." : "").append(" |\n"));
+        if (rows.size() > MAX_PAIRS) {
+            sb.append("\nThese are the ").append(MAX_PAIRS).append(" strongest of ").append(rows.size())
+                .append(" pairs. `model.json` has all dependencies.\n");
+        }
+        sb.append('\n');
+    }
+
+    private static void appendModule(StringBuilder sb, String module, String language, List<Relationship> dependencies) {
         String separator = DOTTED_NAMES.contains(dependencies.getFirst().technology()) ? "." : "/";
         Set<String> packages = new TreeSet<>();
         dependencies.forEach(dependency -> List.of(dependency.sourceId(), dependency.targetId()).forEach(id -> {
@@ -93,7 +137,7 @@ final class PackageDiagram {
             edges = combined;
         }
 
-        sb.append("## ").append(module.isEmpty() ? "Project" : module).append("\n\n");
+        sb.append("## ").append(module.isEmpty() ? "Project" : module).append(language).append("\n\n");
         if (levels < allLevels) {
             sb.append("Packages are combined, because this module has ").append(dependencies.size())
                 .append(" dependencies. A circle between combined packages isn't always one between "
@@ -120,13 +164,23 @@ final class PackageDiagram {
         List<Set<String>> groups = cycles.groups();
         Map<String, String> nodes = new LinkedHashMap<>();
         StringBuilder arrows = new StringBuilder();
+        List<Integer> red = new ArrayList<>();
+        int arrowCount = 0;
         for (Edge edge : edges) {
+            boolean isPair = edges.contains(new Edge(edge.target(), edge.source()));
+            if (isPair && edge.source().compareTo(edge.target()) > 0) {
+                continue; // One arrow with two heads
+            }
             boolean isCircular = groups.stream().anyMatch(group -> group.containsAll(List.of(edge.source(), edge.target())));
             for (String label : List.of(edge.source(), edge.target())) {
                 nodes.computeIfAbsent(label, key -> "p" + nodes.size());
             }
-            arrows.append("  ").append(nodes.get(edge.source())).append(isCircular ? " ==> " : " --> ")
+            arrows.append("  ").append(nodes.get(edge.source())).append(isPair ? " <==> " : isCircular ? " ==> " : " --> ")
                 .append(nodes.get(edge.target())).append('\n');
+            if (isPair) {
+                red.add(arrowCount);
+            }
+            arrowCount++;
         }
         sb.append("```mermaid\ngraph LR\n");
         nodes.forEach((label, id) -> {
@@ -135,7 +189,13 @@ final class PackageDiagram {
             sb.append("  ").append(id).append(isModule ? "([\"" : "[\"").append(text)
                 .append(isModule ? "\"])" : "\"]").append('\n');
         });
-        sb.append(arrows).append("```\n\n");
+        sb.append(arrows).append(circularStyle(red)).append("```\n\n");
+    }
+
+    /** Returns the line that makes the arrows with these numbers red, or an empty text. */
+    static String circularStyle(List<Integer> arrows) {
+        return arrows.isEmpty() ? "" : "  linkStyle " + arrows.stream().map(String::valueOf).collect(Collectors.joining(","))
+            + " stroke:#d62728,stroke-width:3px\n";
     }
 
     /** Returns the shortened name of a package, or the name of another module with a colon in front. */

@@ -94,7 +94,17 @@ public final class ModelDiff {
         compareRelationships("Service call", relationship -> relationship.type() == RelationshipType.CALLS);
 
         compareCycles(componentRelationships(baseline), componentRelationships(current));
-        compareCycles(packageRelationships(baseline), packageRelationships(current));
+        List<Relationship> before = packageRelationships(baseline);
+        List<Relationship> after = packageRelationships(current);
+        if (!baseline.components().isEmpty()) {
+            // A version that couldn't read a language saved none of its packages, so its circles aren't new
+            Set<String> knownLanguages = before.stream().map(dependency -> String.valueOf(dependency.technology()))
+                .collect(Collectors.toSet());
+            after = after.stream()
+                .filter(dependency -> knownLanguages.contains(String.valueOf(dependency.technology()))).toList();
+        }
+        compareCycles(before, after);
+        comparePairs(before, after);
     }
 
     /** Compares what runs, such as services and databases. Messages are compared as flows, with their topics. */
@@ -141,6 +151,17 @@ public final class ModelDiff {
                     path.stream().map(this::name).collect(Collectors.joining(" → ")), "", Severity.SIGNIFICANT));
             }
         }
+    }
+
+    /** Finds packages that now use each other, although both were in the same large circle before. */
+    private void comparePairs(List<Relationship> before, List<Relationship> after) {
+        DependencyCycles known = new DependencyCycles(before);
+        List<Set<String>> knownGroups = known.groups();
+        Set<DependencyCycles.Pair> knownPairs = Set.copyOf(known.pairs());
+        new DependencyCycles(after).pairs().stream().filter(pair -> !knownPairs.contains(pair))
+            .filter(pair -> knownGroups.stream().anyMatch(group -> group.containsAll(List.of(pair.first(), pair.second()))))
+            .forEach(pair -> changes.add(new ModelChange(Kind.ADDED, "Circular dependency",
+                pair.first() + " → " + pair.second() + " → " + pair.first(), "", Severity.SIGNIFICANT)));
     }
 
     private void comparePackages() {

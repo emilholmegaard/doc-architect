@@ -100,6 +100,19 @@ class ModelDiffTest {
         assertThat(ModelDiff.compare(after, before)).extracting(ModelChange::kind).containsExactly(Kind.REMOVED);
     }
 
+    @Test
+    void compare_withNewPairInAKnownCircle_reportsIt() {
+        ArchitectureModel before = packages("a > b", "b > c", "c > a");
+        ArchitectureModel after = packages("a > b", "b > c", "c > a", "b > a");
+
+        assertThat(ModelDiff.compare(before, after)).extracting(ModelChange::category, ModelChange::subject, ModelChange::severity)
+            .containsExactlyInAnyOrder(tuple("Package dependency", "b → a", Severity.SIGNIFICANT),
+                tuple("Circular dependency", "a → b → a", Severity.SIGNIFICANT));
+        assertThat(ModelDiff.compare(after, after)).isEmpty();
+        assertThat(ModelDiff.compare(projects(), after)).as("baseline of a version that couldn't read the language")
+            .isNotEmpty().allMatch(change -> change.severity() == Severity.MINOR);
+    }
+
     private static ArchitectureModel packages(String... dependencies) {
         return projects(Stream.of(dependencies).map(dependency -> dependency.split(" > "))
             .map(ends -> new Relationship(ends[0], ends[1], RelationshipType.IMPORTS, "Package dependency", "Java"))
