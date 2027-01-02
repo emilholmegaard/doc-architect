@@ -723,4 +723,67 @@ public class IndexModel : PageModel
             .containsExactlyInAnyOrder("GET /api/orders", "PUT /api/orders/cancel", "POST /v2/todos/{id:int}",
                 "GET /health/live");
     }
+
+    @Test
+    void scan_withRouteOfBaseController_inheritsIt() throws IOException {
+        createFile("Controllers/BaseShopController.cs", """
+            [ApiController]
+            [Route("[controller]")]
+            public class BaseShopController : ControllerBase { }
+            """);
+        createFile("Controllers/OrdersController.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            [Authorize]
+            public class OrdersController : BaseShopController
+            {
+                private const string Share = @"\\\\";
+
+                public OrdersController(IStore store) { _all = store.Where(o => o.IsOpen); }
+
+                public string Name { get; set; } = "x";
+
+                /// <summary>[HttpGet("not/this")]</summary>
+                [HttpGet("{id}/Lines", Name = "GetLines")]
+                [HttpHead("{id}/Lines", Name = "HeadLines")]
+                [ProducesResponseType(StatusCodes.Status200OK)]
+                public async Task<ActionResult<Dictionary<string, Line>>> GetLines(
+                    [FromRoute, Required] Guid id,
+                    [FromQuery] Dictionary<string, int>? filter = null)
+                {
+                    return _all.Select(o => o.Lines);
+                }
+
+                [HttpPost("~/checkout")]
+                public IActionResult Checkout([FromBody] Order order) => Ok();
+
+                [HttpPut]
+                [Route("[action]/{id}")]
+                public IActionResult Cancel(int id) { return Ok(); }
+            }
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.apiEndpoints()).extracting(e -> e.method() + " " + e.path()).containsExactlyInAnyOrder(
+            "GET /orders/{id}/Lines", "HEAD /orders/{id}/Lines", "POST /checkout", "PUT /orders/cancel/{id}");
+        assertThat(result.apiEndpoints().getFirst().requestSchema()).contains("filter: Dictionary<string, int>?");
+    }
+
+    @Test
+    void scan_withoutRoutes_usesConventionInsteadOfApi() throws IOException {
+        createFile("Controllers/AccountController.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public class AccountController : Controller
+            {
+                [HttpPost]
+                public async Task<IActionResult> LoginAsync(LoginModel model) { return View(); }
+
+                [HttpGet("about")]
+                public IActionResult About() { return View(); }
+            }
+            """);
+
+        assertThat(scanner.scan(context).apiEndpoints()).extracting(e -> e.method() + " " + e.path())
+            .containsExactlyInAnyOrder("POST /account/login", "GET /about");
+    }
 }

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,6 +17,7 @@ import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
+import com.docarchitect.core.util.InverseRelationships;
 import com.docarchitect.core.util.Technologies;
 
 /**
@@ -68,7 +70,7 @@ public class EloquentModelScanner extends AbstractRegexScanner {
      * Captures: (1) class name
      */
     private static final Pattern MODEL_CLASS_PATTERN = Pattern.compile(
-        "class\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+extends\\s+(?:Illuminate\\\\Database\\\\Eloquent\\\\)?Model\\b"
+        "class\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+extends\\s+(?:\\\\?Illuminate\\\\(?:\\w+\\\\)+)?(?:Model|Authenticatable|Pivot|MorphPivot)\\b"
     );
 
     /**
@@ -83,11 +85,11 @@ public class EloquentModelScanner extends AbstractRegexScanner {
 
     /**
      * Regex to extract custom table name.
-     * Matches: protected $table = 'users';
+     * Matches: protected $table = 'users'; or #[Table('users')]
      * Captures: (1) table name
      */
     private static final Pattern TABLE_PATTERN = Pattern.compile(
-        "protected\\s+\\$table\\s*=\\s*['\"]([^'\"]+)['\"]"
+        "(?:protected\\s+\\$table\\s*=\\s*|#\\[(?:\\w+\\\\)*Table\\(\\s*(?:name:\\s*)?)['\"]([^'\"]+)['\"]"
     );
 
     /**
@@ -163,6 +165,9 @@ public class EloquentModelScanner extends AbstractRegexScanner {
     private static final Pattern CAST_ENTRY_PATTERN = Pattern.compile(
         "['\"]([^'\"]+)['\"]\\s*=>\\s*['\"]([^'\"]+)['\"]"
     );
+
+    /** The other side has the key. */
+    private static final Pattern INVERSE = Pattern.compile("^(?:HasMany|HasOne) to ");
 
     private static final String DATA_ENTITY_TYPE = "table";
     private static final String DESCRIPTION_PREFIX = "Eloquent Model: ";
@@ -249,7 +254,7 @@ public class EloquentModelScanner extends AbstractRegexScanner {
             List.of(),           // No API endpoints
             List.of(),           // No message flows
             dataEntities,        // Data entities
-            relationships,       // Relationships
+            InverseRelationships.remove(relationships, link -> INVERSE.matcher(link.description()).find()),
             List.of()            // No warnings
         );
     }
@@ -326,12 +331,17 @@ public class EloquentModelScanner extends AbstractRegexScanner {
      * Extracts the table name from the model or derives it from class name.
      */
     private String extractTableName(String content, String className) {
-        Matcher matcher = TABLE_PATTERN.matcher(content);
-        if (matcher.find()) {
-            return matcher.group(1);
+        Optional<String> own = tableName(content);
+        if (own.isPresent()) {
+            return own.get();
         }
         // Default: snake_case plural of class name
-        return toSnakeCasePlural(className);
+        return PhpNames.tableOf(className);
+    }
+
+    /** Returns the table name that the code of a model has. */
+    static Optional<String> tableName(String content) {
+        return TABLE_PATTERN.matcher(content).results().map(match -> match.group(1)).findFirst();
     }
 
     /**
@@ -405,6 +415,10 @@ public class EloquentModelScanner extends AbstractRegexScanner {
             String methodName = methodMatcher.group(1);
             String relationshipType = methodMatcher.group(2);
 
+            if (relationshipType.endsWith("Through")) {
+                continue; // Two other relationships after each other
+            }
+
             // Find the relationship target in the method body
             int methodStart = methodMatcher.end();
             int methodEnd = findMethodEnd(content, methodStart);
@@ -468,35 +482,6 @@ public class EloquentModelScanner extends AbstractRegexScanner {
             }
         }
         return Math.min(start + 500, content.length()); // Fallback
-    }
-
-    /**
-     * Converts CamelCase to snake_case plural form.
-     * Example: UserProfile -> user_profiles
-     */
-    private String toSnakeCasePlural(String camelCase) {
-        String snakeCase = camelCase.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase();
-        return pluralize(snakeCase);
-    }
-
-    /**
-     * Simple pluralization.
-     */
-    private String pluralize(String word) {
-        if (word.endsWith("y") && word.length() > 1 && !isVowel(word.charAt(word.length() - 2))) {
-            return word.substring(0, word.length() - 1) + "ies";
-        } else if (word.endsWith("s") || word.endsWith("x") || word.endsWith("z") ||
-                   word.endsWith("ch") || word.endsWith("sh")) {
-            return word + "es";
-        }
-        return word + "s";
-    }
-
-    /**
-     * Checks if a character is a vowel.
-     */
-    private boolean isVowel(char c) {
-        return "aeiouAEIOU".indexOf(c) >= 0;
     }
 
     /**

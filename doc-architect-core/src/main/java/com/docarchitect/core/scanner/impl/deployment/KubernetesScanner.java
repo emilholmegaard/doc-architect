@@ -150,7 +150,7 @@ public class KubernetesScanner extends AbstractJacksonScanner {
             }
         });
         cluster.services.forEach(service -> addService(cluster, service));
-        addConfigurations(cluster);
+        addConfigurations(cluster, new ServiceCode(context));
 
         // A patch without an image only changes a workload that isn't in this project
         List<Workload> workloads = cluster.workloads.values().stream()
@@ -195,14 +195,14 @@ public class KubernetesScanner extends AbstractJacksonScanner {
             Map<String, String> data = cluster.configurations.computeIfAbsent(kind + "/" + name, key -> new TreeMap<>());
             // Values under "data" of a Secret are encoded, and nobody should have real ones in a repository
             document.path(kind.equals("Secret") ? "stringData" : "data").properties()
-                .forEach(entry -> data.put(entry.getKey(), entry.getValue().asText()));
+                .forEach(entry -> addValue(data, entry.getKey(), entry.getValue().asText()));
         } else if (kind.equals("Kustomization")) {
             document.path("configMapGenerator").forEach(generator -> {
                 Map<String, String> data = cluster.configurations
                     .computeIfAbsent("ConfigMap/" + generator.path("name").asText(), key -> new TreeMap<>());
                 generator.path("literals").forEach(literal -> {
                     String[] parts = literal.asText().split("=", 2);
-                    data.put(parts[0], parts.length > 1 ? parts[1] : "");
+                    addValue(data, parts[0], parts.length > 1 ? parts[1] : "");
                 });
             });
         } else if (kind.equals("Ingress")) {
@@ -269,6 +269,11 @@ public class KubernetesScanner extends AbstractJacksonScanner {
         }
     }
 
+    /** Keeps all values if each environment has its own file with the same configuration. */
+    private static void addValue(Map<String, String> data, String key, String value) {
+        data.merge(key, value, (before, after) -> List.of(before.split(" ")).contains(after) ? before : before + " " + after);
+    }
+
     private static void addConfiguration(Workload workload, String kind, JsonNode name) {
         if (!name.isMissingNode()) {
             workload.configurations.add(kind + "/" + name.asText());
@@ -300,7 +305,7 @@ public class KubernetesScanner extends AbstractJacksonScanner {
             });
     }
 
-    private static void addConfigurations(Cluster cluster) {
+    private static void addConfigurations(Cluster cluster, ServiceCode code) {
         Map<String, Integer> uses = new HashMap<>();
         cluster.workloads.values().forEach(workload ->
             workload.configurations.forEach(configuration -> uses.merge(configuration, 1, Integer::sum)));
@@ -311,10 +316,13 @@ public class KubernetesScanner extends AbstractJacksonScanner {
                 settings.add(parts.length != 3 ? setting
                     : parts[0] + "=" + cluster.configurations.getOrDefault(parts[1], Map.of()).getOrDefault(parts[2], ""));
             }
-            // A configuration for all workloads doesn't say which of them uses an address in it
-            workload.configurations.stream().filter(configuration -> uses.get(configuration) == 1)
-                .forEach(configuration -> cluster.configurations.getOrDefault(configuration, Map.of())
-                    .forEach((key, value) -> settings.add(key + "=" + value)));
+            // A configuration for several workloads doesn't say which of them uses an address in it, but their code does
+            workload.configurations.forEach(configuration -> cluster.configurations.getOrDefault(configuration, Map.of())
+                .forEach((key, value) -> {
+                    if (uses.get(configuration) == 1 || value.length() > 2 && code.uses(workload.name, key)) {
+                        settings.add(key + "=" + value);
+                    }
+                }));
             workload.settings.clear();
             workload.settings.addAll(settings);
         }

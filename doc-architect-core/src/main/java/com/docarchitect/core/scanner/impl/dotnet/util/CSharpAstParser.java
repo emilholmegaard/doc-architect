@@ -1,6 +1,7 @@
 package com.docarchitect.core.scanner.impl.dotnet.util;
 
 import com.docarchitect.core.scanner.ast.DotNetAst;
+import com.docarchitect.core.scanner.base.SourceText;
 import org.antlr.v4.runtime.CharStream;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
@@ -50,6 +51,14 @@ import java.util.regex.Pattern;
  * @since 1.0.0
  */
 public class CSharpAstParser {
+
+    private static final String MODIFIER = "(?:public|private|protected|internal|static|async|virtual|override|sealed|abstract|new|extern|unsafe|partial|readonly)";
+    private static final Pattern MODIFIERS = Pattern.compile("(?:\\s*" + MODIFIER + "\\b)*\\s*");
+    private static final Pattern METHOD_HEADER = Pattern.compile(
+        "^(?=(?:" + MODIFIER + "\\s+)*public\\b)(?:" + MODIFIER + "\\s+)+(.+?)\\s+(\\w+)\\s*(?:<[^()]*>)?\\s*$", Pattern.DOTALL);
+    private static final Pattern ATTRIBUTE = Pattern.compile("^(?:\\w+\\s*:\\s*)?(?:\\w+\\.)*(\\w+)\\s*(?:<[^>]*>)?\\s*(\\()?");
+    private static final Pattern PARAMETER = Pattern.compile(
+        "^(?:(?:this|ref|out|in|params|scoped|required)\\s+)*([^=]+?)\\s+@?(\\w+)\\s*(?:=.*)?$", Pattern.DOTALL);
 
     private static final boolean ANTLR_AVAILABLE = checkAntlrAvailability();
 
@@ -299,7 +308,7 @@ public class CSharpAstParser {
      */
     private static List<DotNetAst.CSharpClass> parseWithRegex(Path filePath) throws IOException {
         List<DotNetAst.CSharpClass> classes = new ArrayList<>();
-        String content = Files.readString(filePath);
+        String code = SourceText.withoutComments(Files.readString(filePath));
 
         // Pattern to match: public class ClassName : BaseClass (including partial classes)
         Pattern classPattern = Pattern.compile(
@@ -307,7 +316,7 @@ public class CSharpAstParser {
             Pattern.MULTILINE
         );
 
-        Matcher classMatcher = classPattern.matcher(content);
+        Matcher classMatcher = classPattern.matcher(code);
         while (classMatcher.find()) {
             String className = classMatcher.group(1);
             String baseClass = classMatcher.group(2);
@@ -315,11 +324,11 @@ public class CSharpAstParser {
 
             // Extract properties and methods from class body
             int classStart = classMatcher.end();
-            String classBody = extractClassBody(content, classStart);
+            String classBody = extractClassBody(code, classStart);
 
             List<DotNetAst.Property> properties = extractPropertiesRegex(classBody);
-            List<DotNetAst.Method> methods = extractMethodsRegex(classBody);
-            List<DotNetAst.Attribute> attributes = extractAttributesRegex(content, classMatcher.start());
+            List<DotNetAst.Method> methods = extractMethods(classBody);
+            List<DotNetAst.Attribute> attributes = classAttributes(code, classMatcher.start());
 
             DotNetAst.CSharpClass csharpClass = new DotNetAst.CSharpClass(
                 className,
@@ -411,103 +420,150 @@ public class CSharpAstParser {
         return properties;
     }
 
-    private static List<DotNetAst.Method> extractMethodsRegex(String classBody) {
+    /**
+     * Reads the methods of a class, also if their attributes and parameters are on several lines.
+     */
+    private static List<DotNetAst.Method> extractMethods(String text) {
         List<DotNetAst.Method> methods = new ArrayList<>();
-
-        // Split by lines to better handle attributes
-        String[] lines = classBody.split("\n");
-        List<DotNetAst.Attribute> currentAttributes = new ArrayList<>();
-
-        for (int i = 0; i < lines.length; i++) {
-            String line = lines[i].trim();
-
-            // Check if line contains an attribute
-            if (line.startsWith("[") && line.contains("]")) {
-                Pattern attrPattern = Pattern.compile("\\[(\\w+)(?:\\(([^)]*)\\))?\\]");
-                Matcher attrMatcher = attrPattern.matcher(line);
-                while (attrMatcher.find()) {
-                    String attrName = attrMatcher.group(1);
-                    String args = attrMatcher.group(2);
-                    List<String> argList = args != null && !args.trim().isEmpty() ?
-                        List.of(args) : List.of();
-                    currentAttributes.add(new DotNetAst.Attribute(attrName, argList));
+        List<DotNetAst.Attribute> attributes = new ArrayList<>();
+        int position = text.indexOf('{') + 1;
+        while (position > 0 && position < text.length()) {
+            char c = text.charAt(position);
+            if (Character.isWhitespace(c) || c == ';') {
+                position++;
+            } else if (c == '}') {
+                break;
+            } else if (c == '#') {
+                // Instructions for the compiler, such as #region
+                position = text.indexOf('\n', position) + 1;
+            } else if (c == '[') {
+                int close = SourceText.closing(text, position);
+                if (close < 0) {
+                    break;
                 }
-                continue;
-            }
-
-            // Check if line contains a method declaration
-            // Support: public [static] [async] [virtual|override] ReturnType MethodName(params)
-            Pattern methodPattern = Pattern.compile(
-                "public\\s+(?:static\\s+)?(?:async\\s+)?(?:virtual\\s+|override\\s+)?(\\w+(?:<[^>]+>)?)\\s+(\\w+)\\s*\\(([^)]*)\\)"
-            );
-            Matcher matcher = methodPattern.matcher(line);
-            if (matcher.find()) {
-                String returnType = matcher.group(1);
-                String name = matcher.group(2);
-                String params = matcher.group(3);
-
-                List<DotNetAst.Parameter> parameters = extractParameters(params);
-                methods.add(new DotNetAst.Method(name, returnType, parameters, new ArrayList<>(currentAttributes)));
-                currentAttributes.clear();
-            } else if (!line.isEmpty() && !line.startsWith("//") && !line.startsWith("/*")) {
-                // Non-empty, non-comment line that's not an attribute or method - clear attributes
-                if (!line.startsWith("[")) {
-                    currentAttributes.clear();
+                attributes.addAll(attributes(text.substring(position + 1, close)));
+                position = close + 1;
+            } else {
+                int end = declarationEnd(text, position);
+                if (end < 0) {
+                    break;
                 }
+                if (text.charAt(end) == '(') {
+                    Matcher header = METHOD_HEADER.matcher(text.substring(position, end));
+                    if (header.find()) {
+                        methods.add(new DotNetAst.Method(header.group(2), header.group(1).strip(),
+                            parameters(SourceText.arguments(text, end)), List.copyOf(attributes)));
+                    }
+                }
+                attributes.clear();
+                position = memberEnd(text, end);
             }
         }
-
         return methods;
     }
 
-    private static List<DotNetAst.Parameter> extractParameters(String params) {
-        List<DotNetAst.Parameter> parameters = new ArrayList<>();
-        if (params == null || params.trim().isEmpty()) {
-            return parameters;
-        }
-
-        // Handle parameters with attributes like [FromBody]
-        Pattern paramWithAttrPattern = Pattern.compile("\\[From(\\w+)\\]\\s*(\\w+(?:<[^>]+>)?)\\s+(\\w+)");
-        Pattern simpleParamPattern = Pattern.compile("(\\w+(?:<[^>]+>)?)\\s+(\\w+)");
-
-        for (String param : params.split(",")) {
-            param = param.trim();
-            if (param.isEmpty()) continue;
-
-            Matcher attrMatcher = paramWithAttrPattern.matcher(param);
-            if (attrMatcher.find()) {
-                String attrName = "From" + attrMatcher.group(1);
-                String type = attrMatcher.group(2);
-                String name = attrMatcher.group(3);
-                List<DotNetAst.Attribute> attrs = List.of(new DotNetAst.Attribute(attrName, List.of()));
-                parameters.add(new DotNetAst.Parameter(name, type, attrs));
-            } else {
-                Matcher simpleMatcher = simpleParamPattern.matcher(param);
-                if (simpleMatcher.find()) {
-                    String type = simpleMatcher.group(1);
-                    String name = simpleMatcher.group(2);
-                    parameters.add(new DotNetAst.Parameter(name, type, List.of()));
+    /** Finds the character that ends the name of a member: a bracket, an equals sign or a semicolon. */
+    private static int declarationEnd(String text, int start) {
+        for (int i = start; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '(' && MODIFIERS.matcher(text.substring(start, i)).matches()) {
+                i = SourceText.closing(text, i); // The type is a tuple
+                if (i < 0) {
+                    return -1;
                 }
+            } else if (c == '(' || c == '{' || c == '=' || c == ';') {
+                return i;
             }
         }
+        return -1;
+    }
 
+    /** Finds the position after a member. Its body is a block or an expression, or it has none. */
+    private static int memberEnd(String text, int start) {
+        int i = start;
+        boolean isExpression = false;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (c == ';') {
+                return i + 1;
+            }
+            isExpression |= c == '=';
+            if (c == '{' || c == '(' || c == '[') {
+                int close = SourceText.closing(text, i);
+                if (close < 0) {
+                    return text.length();
+                }
+                i = close + 1;
+                // A property can have a value after its block
+                if (c == '{' && !isExpression && !text.substring(i).stripLeading().startsWith("=")) {
+                    return i;
+                }
+            } else if (c == '"' || c == '\'') {
+                // Without escapes: @"C:\"
+                boolean isVerbatim = i > 0 && text.charAt(i - 1) == '@' || i > 1 && text.startsWith("@$", i - 2);
+                i++;
+                while (i < text.length() && text.charAt(i) != c) {
+                    i += text.charAt(i) == '\\' && !isVerbatim ? 2 : 1;
+                }
+                i++;
+            } else {
+                i++;
+            }
+        }
+        return Math.min(i, text.length());
+    }
+
+    /** Reads the attributes between two square brackets, such as {@code HttpGet("{id}", Name = "GetOrder"), Authorize}. */
+    private static List<DotNetAst.Attribute> attributes(String text) {
+        List<DotNetAst.Attribute> result = new ArrayList<>();
+        for (String part : SourceText.split(text)) {
+            Matcher attribute = ATTRIBUTE.matcher(part);
+            if (attribute.find()) {
+                result.add(new DotNetAst.Attribute(attribute.group(1),
+                    attribute.group(2) == null ? List.of() : SourceText.arguments(part, attribute.start(2))));
+            }
+        }
+        return result;
+    }
+
+    private static List<DotNetAst.Parameter> parameters(List<String> parts) {
+        List<DotNetAst.Parameter> parameters = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        for (String part : parts) {
+            text.append(text.isEmpty() ? "" : ", ").append(part);
+            if (text.chars().filter(c -> c == '<').count() > text.chars().filter(c -> c == '>').count()) {
+                continue; // A comma between types: Dictionary<string, int>
+            }
+            String rest = text.toString();
+            text.setLength(0);
+            List<DotNetAst.Attribute> attributes = new ArrayList<>();
+            while (rest.startsWith("[") && SourceText.closing(rest, 0) > 0) {
+                int close = SourceText.closing(rest, 0);
+                attributes.addAll(attributes(rest.substring(1, close)));
+                rest = rest.substring(close + 1).strip();
+            }
+            Matcher parameter = PARAMETER.matcher(rest);
+            if (parameter.find()) {
+                parameters.add(new DotNetAst.Parameter(parameter.group(2), parameter.group(1).strip(), attributes));
+            }
+        }
         return parameters;
     }
 
-    private static List<DotNetAst.Attribute> extractAttributesRegex(String content, int classStart) {
+    /** Reads the attributes that are directly before a class. */
+    private static List<DotNetAst.Attribute> classAttributes(String text, int classStart) {
         List<DotNetAst.Attribute> attributes = new ArrayList<>();
-        String beforeClass = content.substring(Math.max(0, classStart - 500), classStart);
-
-        Pattern attrPattern = Pattern.compile("\\[(\\w+)(?:\\(([^)]*)\\))?\\]");
-        Matcher matcher = attrPattern.matcher(beforeClass);
-        while (matcher.find()) {
-            String attrName = matcher.group(1);
-            String args = matcher.group(2);
-            List<String> argList = args != null && !args.trim().isEmpty() ?
-                List.of(args.split(",")) : List.of();
-            attributes.add(new DotNetAst.Attribute(attrName, argList));
+        int end = text.substring(0, classStart).stripTrailing().length();
+        while (end > 0 && text.charAt(end - 1) == ']') {
+            int depth = 0;
+            int start = end;
+            do {
+                start--;
+                depth += text.charAt(start) == ']' ? 1 : text.charAt(start) == '[' ? -1 : 0;
+            } while (start > 0 && depth > 0);
+            attributes.addAll(0, attributes(text.substring(start + 1, end - 1)));
+            end = text.substring(0, start).stripTrailing().length();
         }
-
         return attributes;
     }
 }

@@ -131,14 +131,14 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
     // C# keywords and identifiers
     private static final String CONTROLLER_SUFFIX = "Controller";
     private static final String CONTROLLER_PLACEHOLDER = "[controller]";
-    private static final String DEFAULT_API_PREFIX = "api/";
-    private static final String PUBLIC_KEYWORD = "public ";
+    private static final Pattern HTTP_ATTRIBUTE = Pattern.compile("Http(Get|Post|Put|Delete|Patch|Head|Options)");
+    private static final Pattern TEMPLATE = Pattern.compile("^(?:template\\s*:\\s*)?@?\"([^\"]*)\"$");
+    private static final Pattern NAMED_ARGUMENT = Pattern.compile("^(?:Name|Order|Template)\\s*=");
     
     // Parameter source types
     private static final String PARAM_SOURCE_ROUTE = "Route";
     private static final String PARAM_SOURCE_QUERY = "Query";
     private static final String PARAM_SOURCE_BODY = "Body";
-    private static final String PARAM_SOURCE_HEADER = "Header";
     
     // Schema labels
     private static final String SCHEMA_LABEL_ROUTE = "Route: ";
@@ -150,12 +150,9 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
     
     // Default values
     private static final String DEFAULT_RETURN_TYPE = "object";
-    private static final String LINE_SEPARATOR = "\n";
     private static final String PATH_SEPARATOR = "/";
     
     // Search limits
-    private static final int MAX_METHOD_DECLARATION_LINES = 10;
-    private static final int MAX_MULTILINE_METHOD_LINES = 5;
     
     // Primitive C# types
     private static final Set<String> PRIMITIVE_TYPES = Set.of(
@@ -164,47 +161,6 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
         "float", "double", "decimal",
         "bool", "char", "string",
         "datetime", "guid", "timespan"
-    );
-
-    /**
-     * Regex to match controller class: public class UsersController : ControllerBase or public class ProductController.
-     * Captures: (1) class name.
-     * Made more flexible to match controllers that may or may not explicitly extend ControllerBase.
-     */
-    private static final Pattern CLASS_PATTERN = Pattern.compile(
-        "public\\s+class\\s+(\\w+Controller)(?:\\s*:\\s*\\w+)?"
-    );
-
-    /**
-     * Regex to match [Route("...")] attribute.
-     * Captures: (1) route template.
-     */
-    private static final Pattern ROUTE_PATTERN = Pattern.compile(
-        "\\[Route\\(\"(.+?)\"\\)\\]"
-    );
-
-    /**
-     * Regex to match HTTP method attributes: [HttpGet], [HttpPost("{id}")], etc.
-     * Captures: (1) HTTP method (Get, Post, etc.), (2) optional route template.
-     */
-    private static final Pattern HTTP_METHOD_PATTERN = Pattern.compile(
-        "\\[Http(Get|Post|Put|Delete|Patch)(?:\\(\"(.+?)\"\\))?\\]"
-    );
-
-    /**
-     * Regex to match method declaration: public IActionResult GetById(int id).
-     * Captures: (1) method name, (2) parameters.
-     */
-    private static final Pattern METHOD_PATTERN = Pattern.compile(
-        "public\\s+\\w+(?:<[^>]+>)?\\s+(\\w+)\\s*\\(([^)]*)\\)"
-    );
-
-    /**
-     * Regex to match parameter with From* attribute: [FromBody] UserDto user.
-     * Captures: (1) source (Route, Query, Body, Header), (2) type, (3) name.
-     */
-    private static final Pattern PARAM_PATTERN = Pattern.compile(
-        "\\[From(Route|Query|Body|Header)\\]\\s*(\\w+)\\s+(\\w+)"
     );
 
     /**
@@ -235,14 +191,6 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
     private static final Pattern ROUTE_METHOD =
         Pattern.compile("\\bstatic\\s+[\\w.<>?]+\\s+(\\w+)(?:<\\w+>)?\\s*\\(\\s*(?:this\\s+)?\\w*(?:Builder|Application)\\s+(\\w+)");
     private static final Pattern EXTENSION_CALL = Pattern.compile("\\.(Map\\w+|\\w*(?:Api|Endpoints|Routes)\\w*)\\s*\\(");
-
-    /**
-     * Regex to match Razor Pages OnXxx handler methods: OnGet(), OnPostAsync().
-     * Captures: (1) HTTP method (Get, Post, etc.).
-     */
-    private static final Pattern RAZOR_PAGE_HANDLER_PATTERN = Pattern.compile(
-        "public\\s+(?:async\\s+)?(?:Task<?[^>]*>?\\s+)?On(Get|Post|Put|Delete|Patch)(?:Async)?\\s*\\("
-    );
 
     @Override
     public String getId() {
@@ -417,6 +365,7 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
         }
 
         Map<String, String> groupPaths = findGroupPaths(csFiles);
+        Map<String, DotNetAst.CSharpClass> controllers = findControllers(csFiles);
         int skippedFiles = 0;
         for (Path csFile : csFiles) {
             // Pre-filter files before attempting to parse
@@ -431,7 +380,7 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
             FileParseResult<ApiEndpoint> result = parseWithFallback(
                 csFile,
                 classes -> {
-                    List<ApiEndpoint> endpoints = extractEndpointsFromAST(classes, csFile);
+                    List<ApiEndpoint> endpoints = extractEndpointsFromAST(classes, csFile, controllers);
                     extractMinimalApiEndpoints(readQuietly(csFile), csFile, groupPaths, endpoints);
                     return endpoints;
                 },
@@ -468,9 +417,12 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
      *
      * @param classes parsed C# class AST nodes
      * @param file the file being parsed (for Razor Pages path extraction)
+     * @param controllers controllers of the project by name
      * @return list of discovered API endpoints
      */
-    private List<ApiEndpoint> extractEndpointsFromAST(List<DotNetAst.CSharpClass> classes, Path file) {
+    private List<ApiEndpoint> extractEndpointsFromAST(
+        List<DotNetAst.CSharpClass> classes, Path file, Map<String, DotNetAst.CSharpClass> controllers
+    ) {
         List<ApiEndpoint> endpoints = new ArrayList<>();
 
         for (DotNetAst.CSharpClass csharpClass : classes) {
@@ -478,8 +430,7 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
 
             // Pattern 1: MVC Controllers
             if (className.endsWith("Controller")) {
-                String baseRoute = extractBaseRouteFromAst(csharpClass);
-                extractActionMethodsFromAst(csharpClass, baseRoute, endpoints);
+                extractActionMethodsFromAst(csharpClass, controllerRoutes(csharpClass, controllers), endpoints);
             }
             // Pattern 2: Razor Pages
             else if (className.endsWith("Model") || csharpClass.inheritsFrom("PageModel")) {
@@ -521,163 +472,81 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
         };
     }
 
-    /**
-     * @deprecated Use {@link #extractEndpointsFromAST(List, Path)} instead
-     */
-    @Deprecated
-    private void parseCSharpFile(Path file, List<ApiEndpoint> apiEndpoints) throws IOException {
-        // Read file content for pattern matching
-        String content = readFileContent(file);
-
-        // Pattern 3: Minimal APIs (check first, doesn't require AST parsing)
-        // Must be done before AST parsing because Minimal API files may not have proper class structures
-        extractMinimalApiEndpoints(content, file, Map.of(), apiEndpoints);
-
-        // Try to parse with AST for MVC Controllers and Razor Pages
-        try {
-            List<DotNetAst.CSharpClass> classes = parseAstFile(file);
-
-            for (DotNetAst.CSharpClass csharpClass : classes) {
-                String className = csharpClass.name();
-
-                // Pattern 1: MVC Controllers
-                if (className.endsWith("Controller")) {
-                    String baseRoute = extractBaseRouteFromAst(csharpClass);
-                    extractActionMethodsFromAst(csharpClass, baseRoute, apiEndpoints);
-                }
-                // Pattern 2: Razor Pages
-                else if (className.endsWith("Model") || csharpClass.inheritsFrom("PageModel")) {
-                    extractRazorPageHandlers(csharpClass, file, apiEndpoints);
-                }
-            }
-        } catch (Exception e) {
-            // AST parsing failed - this is ok for files like Program.cs that don't have proper class structures
-            // Minimal API endpoints were already extracted above
-            log.trace("AST parsing failed for {}, skipping class-based endpoint extraction: {}", file.getFileName(), e.getMessage());
-        }
-    }
-
-    /**
-     * Extracts the class body from the source code.
-     */
-    private String extractClassBody(List<String> lines, int classStartPos, String content) {
-        int lineNumber = content.substring(0, classStartPos).split(LINE_SEPARATOR).length - 1;
-
-        StringBuilder classBody = new StringBuilder();
-        int braceCount = 0;
-        boolean inClass = false;
-
-        for (int i = lineNumber; i < lines.size(); i++) {
-            String line = lines.get(i);
-
-            for (char c : line.toCharArray()) {
-                if (c == '{') {
-                    braceCount++;
-                    inClass = true;
-                } else if (c == '}') {
-                    braceCount--;
-                }
-            }
-
-            classBody.append(line).append(LINE_SEPARATOR);
-
-            if (inClass && braceCount == 0) {
-                break;
-            }
-        }
-
-        return classBody.toString();
-    }
-
-    /**
-     * Extracts base route from [Route] attribute using AST.
-     */
-    private String extractBaseRouteFromAst(DotNetAst.CSharpClass csharpClass) {
-        // Look for Route attribute
-        for (DotNetAst.Attribute attribute : csharpClass.attributes()) {
-            if (attribute.name().equals("Route")) {
-                if (!attribute.arguments().isEmpty()) {
-                    String route = attribute.arguments().get(0).replace("\"", "");
-                    // Replace [controller] placeholder with actual controller name
-                    if (route.contains(CONTROLLER_PLACEHOLDER)) {
-                        String controllerName = csharpClass.name().replace(CONTROLLER_SUFFIX, "").toLowerCase();
-                        route = route.replace(CONTROLLER_PLACEHOLDER, controllerName);
-                    }
-                    return route;
+    private Map<String, DotNetAst.CSharpClass> findControllers(List<Path> files) {
+        Map<String, DotNetAst.CSharpClass> controllers = new HashMap<>();
+        for (Path file : files) {
+            if (readQuietly(file).contains(CONTROLLER_SUFFIX)) {
+                try {
+                    parseAstFile(file).stream().filter(type -> type.name().endsWith(CONTROLLER_SUFFIX))
+                        .forEach(type -> controllers.putIfAbsent(type.name(), type));
+                } catch (Exception e) {
+                    log.debug("Could not read controllers in {}: {}", file, e.getMessage());
                 }
             }
         }
+        return controllers;
+    }
 
-        // Default route from controller name
-        return DEFAULT_API_PREFIX + csharpClass.name().replace(CONTROLLER_SUFFIX, "").toLowerCase();
+    /** Returns the routes of a controller. It inherits them from its base class if it has none. */
+    private static List<String> controllerRoutes(DotNetAst.CSharpClass controller, Map<String, DotNetAst.CSharpClass> controllers) {
+        Set<String> visited = new HashSet<>();
+        DotNetAst.CSharpClass current = controller;
+        while (current != null && visited.add(current.name())) {
+            List<String> routes = routes(current.attributes());
+            if (!routes.isEmpty()) {
+                return routes;
+            }
+            current = current.baseClasses().stream().map(controllers::get).filter(Objects::nonNull).findFirst().orElse(null);
+        }
+        return List.of();
+    }
+
+    private static List<String> routes(List<DotNetAst.Attribute> attributes) {
+        return attributes.stream().filter(attribute -> attribute.name().equals("Route")).map(AspNetCoreApiScanner::template)
+            .filter(Objects::nonNull).toList();
+    }
+
+    /** Returns the path in an attribute, or null if it has none, such as in {@code [HttpGet(Name = "GetOrders")]}. */
+    private static String template(DotNetAst.Attribute attribute) {
+        return attribute.arguments().stream().map(String::strip).filter(argument -> !NAMED_ARGUMENT.matcher(argument).find())
+            .findFirst().map(argument -> {
+                Matcher literal = TEMPLATE.matcher(argument);
+                return literal.find() ? literal.group(1) : argument.replace("\"", "");
+            }).orElse(null);
     }
 
     /**
-     * Extracts action methods from AST.
+     * Extracts action methods from AST. Without any route, the path is the convention {@code /controller/action}.
      */
-    private void extractActionMethodsFromAst(DotNetAst.CSharpClass csharpClass, String baseRoute,
+    private void extractActionMethodsFromAst(DotNetAst.CSharpClass csharpClass, List<String> baseRoutes,
                                              List<ApiEndpoint> apiEndpoints) {
         String className = csharpClass.name();
+        String controller = className.substring(0, className.length() - CONTROLLER_SUFFIX.length()).toLowerCase(Locale.ROOT);
 
         for (DotNetAst.Method method : csharpClass.methods()) {
-            // Look for HTTP method attributes (HttpGet, HttpPost, etc.)
-            String httpMethod = null;
-            String methodRoute = null;
-
+            String action = method.name().replaceFirst("Async$", "").toLowerCase(Locale.ROOT);
+            List<String> methodRoutes = routes(method.attributes());
             for (DotNetAst.Attribute attribute : method.attributes()) {
-                String attrName = attribute.name();
-                if (attrName.startsWith("Http")) {
-                    httpMethod = attrName.substring(4).toUpperCase(); // HttpGet -> GET
-                    if (!attribute.arguments().isEmpty()) {
-                        methodRoute = attribute.arguments().get(0).replace("\"", "");
+                Matcher verb = HTTP_ATTRIBUTE.matcher(attribute.name());
+                if (!verb.matches()) {
+                    continue;
+                }
+                String template = template(attribute);
+                List<String> templates = template != null ? List.of(template) : methodRoutes.isEmpty() ? List.of("") : methodRoutes;
+                for (String methodRoute : templates) {
+                    boolean isConvention = baseRoutes.isEmpty() && methodRoute.isEmpty();
+                    List<String> starts = isConvention ? List.of("[controller]/[action]") : baseRoutes.isEmpty() ? List.of("") : baseRoutes;
+                    for (String start : starts) {
+                        String path = combinePaths(start, methodRoute).replace(CONTROLLER_PLACEHOLDER, controller)
+                            .replace("[action]", action);
+                        apiEndpoints.add(new ApiEndpoint(className, ApiType.REST, path, verb.group(1).toUpperCase(Locale.ROOT),
+                            className + "." + method.name(), buildRequestSchemaFromAst(method.parameters(), path),
+                            method.returnType(), null));
+                        log.debug("Found ASP.NET Core endpoint: {} {} -> {}", verb.group(1), path, method.name());
                     }
-                    break;
                 }
             }
-
-            if (httpMethod != null) {
-                // Build full path
-                String fullPath = combinePaths(baseRoute, methodRoute);
-
-                // Extract parameters
-                String requestSchema = buildRequestSchemaFromAst(method.parameters(), fullPath);
-
-                ApiEndpoint endpoint = new ApiEndpoint(
-                    className,
-                    ApiType.REST,
-                    fullPath,
-                    httpMethod,
-                    className + "." + method.name(),
-                    requestSchema,
-                    method.returnType(),
-                    null
-                );
-
-                apiEndpoints.add(endpoint);
-                log.debug("Found ASP.NET Core endpoint: {} {} -> {}", httpMethod, fullPath, method.name());
-            }
         }
-    }
-
-    /**
-     * Finds the next method declaration starting from the given line index.
-     */
-    private String findNextMethodDeclaration(String[] lines, int startIndex, int maxLines) {
-        for (int i = startIndex; i < Math.min(startIndex + maxLines, lines.length); i++) {
-            String line = lines[i].trim();
-            if (line.startsWith(PUBLIC_KEYWORD)) {
-                // Collect multi-line method declarations
-                StringBuilder method = new StringBuilder(line);
-                int j = i + 1;
-                while (j < lines.length && !lines[j].trim().contains("{")) {
-                    method.append(" ").append(lines[j].trim());
-                    j++;
-                    if (j - i > MAX_MULTILINE_METHOD_LINES) break;
-                }
-                return method.toString();
-            }
-        }
-        return null;
     }
 
     /**
@@ -700,6 +569,10 @@ public class AspNetCoreApiScanner extends AbstractAstScanner<DotNetAst.CSharpCla
 
         if (methodRoute.isEmpty()) {
             return baseRoute;
+        }
+
+        if (methodRoute.startsWith("~/")) {
+            return methodRoute.substring(1);
         }
 
         if (methodRoute.startsWith(PATH_SEPARATOR)) {

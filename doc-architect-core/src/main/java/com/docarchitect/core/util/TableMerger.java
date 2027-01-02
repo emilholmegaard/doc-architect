@@ -5,9 +5,11 @@ import com.docarchitect.core.model.Relationship;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Merges tables that are both in SQL files and in code, such as a migration and the entity class for the same table.
@@ -16,6 +18,8 @@ import java.util.Map;
  * @param relationships relationships between the remaining tables
  */
 public record TableMerger(List<DataEntity> entities, List<Relationship> relationships) {
+
+    private static final String SQL = "SQL";
 
     /**
      * Merges tables with the same name. The entity in code stays, because other findings refer to it. It gets the columns from
@@ -40,10 +44,15 @@ public record TableMerger(List<DataEntity> entities, List<Relationship> relation
                 entity.componentId(), entity.name(), entity.type(), table.fields(), table.primaryKey(), entity.description()));
         }
         sql.stream().filter(table -> !renamed.containsKey(sqlByName.get(key(table.name())).name())).forEach(entities::add);
-        List<Relationship> links = relationships.stream().map(link -> !"SQL".equals(link.technology()) ? link : new Relationship(
+        List<Relationship> links = relationships.stream().map(link -> !SQL.equals(link.technology()) ? link : new Relationship(
             renamed.getOrDefault(link.sourceId(), link.sourceId()), renamed.getOrDefault(link.targetId(), link.targetId()),
             link.type(), link.description(), link.technology())).toList();
-        return new TableMerger(entities, links);
+        // The database knows best which of two tables has the key. Code often describes it from both sides.
+        Set<List<String>> keys = new HashSet<>();
+        links.stream().filter(link -> SQL.equals(link.technology())).forEach(link ->
+            keys.addAll(List.of(List.of(link.sourceId(), link.targetId()), List.of(link.targetId(), link.sourceId()))));
+        return new TableMerger(entities, links.stream().filter(link -> SQL.equals(link.technology())
+            || !keys.contains(List.of(link.sourceId(), link.targetId()))).toList());
     }
 
     private static String key(String name) {

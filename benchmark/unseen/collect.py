@@ -91,7 +91,7 @@ def apollo():
 def dispatch():
     base = ROOT / "dispatch/src"
     trees = {str(p.relative_to(base).with_suffix("")).replace("/", ".").removesuffix(".__init__"): ast.parse(p.read_text())
-             for p in files("dispatch/src/dispatch", "*.py")}
+             for p in files("dispatch/src/dispatch", "*.py") if "down_revision" not in p.read_text()}  # not the copies in migrations
     own, children, imports = {}, {}, {}
     for module, tree in trees.items():
         for n in ast.walk(tree):
@@ -121,15 +121,19 @@ def dispatch():
     classes = {n.name: n for t in trees.values() for n in ast.walk(t) if isinstance(n, ast.ClassDef)
                and (any(getattr(b, "id", "") == "Base" for b in n.bases) or n.name.endswith("Mixin"))}
 
+    def table_of(name):
+        return next((strings(s.value)[0] for s in classes[name].body if isinstance(s, ast.Assign) and getattr(s.targets[0], "id", "") == "__tablename__"),
+                    "_".join(x.lower() for x in re.split("(?=[A-Z])", name) if x))
+
     def keys(node):
-        return {strings(c.args[0])[0].split(".")[-2] for c in ast.walk(node)
-                if isinstance(c, ast.Call) and getattr(c.func, "id", "") in ("ForeignKey", "ForeignKeyConstraint") and c.args and strings(c.args[0])}
+        calls = [c for c in ast.walk(node) if isinstance(c, ast.Call) and getattr(c.func, "id", "") in ("ForeignKey", "ForeignKeyConstraint") and c.args]
+        return {strings(c.args[0])[0].split(".")[-2] for c in calls if strings(c.args[0])} | {
+            table_of(c.args[0].value.id) for c in calls if isinstance(c.args[0], ast.Attribute)}  # ForeignKey(User.id)
     tables, refs = set(), set()
     for name, node in classes.items():
         if name.endswith("Mixin"):
             continue
-        table = next((strings(s.value)[0] for s in node.body if isinstance(s, ast.Assign) and getattr(s.targets[0], "id", "") == "__tablename__"),
-                     "_".join(x.lower() for x in re.split("(?=[A-Z])", name) if x))
+        table = table_of(name)
         tables.add(table); refs |= {(table, t) for t in keys(node)}
         todo = [b.id for b in node.bases if isinstance(b, ast.Name)]
         while todo:

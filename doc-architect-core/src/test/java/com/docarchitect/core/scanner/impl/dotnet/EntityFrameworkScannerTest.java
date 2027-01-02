@@ -604,7 +604,7 @@ public class Comment
         assertThat(result.dataEntities()).hasSize(2)
             .allSatisfy(entity -> assertThat(entity.primaryKey()).isEqualTo("Id"));
         assertThat(result.relationships()).extracting(rel -> rel.sourceId() + ">" + rel.targetId())
-            .containsExactlyInAnyOrder("Brand>Product", "Product>Brand");
+            .containsExactly("Product>Brand");
     }
 
     @Test
@@ -623,5 +623,42 @@ public class Comment
 
         assertThat(result.dataEntities()).extracting(e -> e.componentId()).containsExactlyInAnyOrder("Customer", "Order");
         assertThat(result.relationships()).extracting(r -> r.description()).containsExactly("Foreign key: Order.CustomerId -> Customer");
+    }
+
+    @Test
+    void scan_withModernContext_findsTablesNamesAndKeys() throws IOException {
+        createFile("Api/Order.cs", "public class Order { public string Text { get; set; } }");
+        createFile("Data/ShopContext.cs", """
+            public sealed class ShopDbContext(DbContextOptions<ShopDbContext> options) : IdentityDbContext<User>(options)
+            {
+                public DbSet<Order> Orders => Set<Order>();
+                public virtual DbSet<User> People { get; init; }
+                /* public DbSet<Old> Olds => Set<Old>(); */
+            }
+            """);
+        createFile("Data/Order.cs", """
+            public class Order
+            {
+                public int Id { get; set; }
+                public ICollection<Line> Lines { get; private set; }
+                public virtual Address? Shipping { get; set; }
+            }
+            """);
+        createFile("Data/Line.cs", "public class Line {\n public int Id { get; set; }\n public int OrderId { get; set; }\n}");
+        createFile("Data/Address.cs", "public class Address {\n public int Id { get; set; }\n public int? OrderId { get; set; }\n}");
+        createFile("Data/User.cs", "public class User {\n public int Id { get; set; }\n}");
+        createFile("Data/AddressConfiguration.cs", """
+            public class AddressConfiguration : IEntityTypeConfiguration<Address>
+            {
+                public void Configure(EntityTypeBuilder<Address> builder) { builder.ToTable("order_addresses"); }
+            }
+            """);
+
+        ScanResult result = scanner.scan(context);
+
+        assertThat(result.dataEntities()).filteredOn(e -> !e.fields().stream().allMatch(f -> f.name().equals("Text")))
+            .extracting(DataEntity::name).containsExactlyInAnyOrder("Orders", "People", "Line", "order_addresses");
+        assertThat(result.relationships()).extracting(r -> r.sourceId() + " -> " + r.targetId())
+            .containsExactlyInAnyOrder("Line -> Order", "Address -> Order");
     }
 }

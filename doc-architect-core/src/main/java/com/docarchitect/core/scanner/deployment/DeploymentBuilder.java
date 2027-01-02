@@ -684,7 +684,9 @@ public final class DeploymentBuilder {
             .filter(other -> other.type == ComponentType.DATABASE && other.source != null).toList();
         boolean isKnown = nodes.values().stream()
             .filter(other -> other.type == ComponentType.DATABASE && isLinked(node, other))
-            .anyMatch(database -> new Technology(database.technology, database.type).isRelational());
+            .anyMatch(database -> new Technology(database.technology, database.type).isRelational()
+                // The project's own image doesn't say which product is in it
+                || database.source != null && database.technology != null && Technology.ofImage(database.technology).isEmpty());
         if (drivers.isEmpty() || isKnown) {
             return;
         }

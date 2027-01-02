@@ -2,6 +2,17 @@ package com.docarchitect.core.scanner.impl.php;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.stream.Stream;
+import com.docarchitect.core.scanner.base.RouteGroups;
+import com.docarchitect.core.scanner.base.SourceText;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,10 +52,12 @@ import com.docarchitect.core.util.Technologies;
  * </ul>
  *
  * <p><b>Route Groups</b></p>
- * <p>Detects route prefixes from group definitions where possible:</p>
+ * <p>Groups can be in groups, and a file can load the routes of another file with a path before them:</p>
  * <ul>
  *   <li>{@code Route::prefix('api/v1')->group(...)}</li>
  *   <li>{@code Route::group(['prefix' => 'admin'], ...)}</li>
+ *   <li>{@code Route::prefix('api')->group(base_path('routes/api.php'))}</li>
+ *   <li>{@code ->withRouting(api: __DIR__.'/../routes/api.php')}, which adds "api"</li>
  * </ul>
  *
  * @see ApiEndpoint
@@ -60,25 +73,21 @@ public class LaravelApiScanner extends AbstractRegexScanner {
 
     private static final int SCANNER_PRIORITY = 50;
 
-    /**
-     * Regex to match Laravel route definitions.
-     * Matches: Route::get('/path', ...), Route::post('/path', ...), etc.
-     * Captures: (1) HTTP method, (2) path
-     */
-    private static final Pattern ROUTE_METHOD_PATTERN = Pattern.compile(
-        "Route::(get|post|put|patch|delete|options)\\s*\\(\\s*['\"]([^'\"]+)['\"]",
-        Pattern.CASE_INSENSITIVE
-    );
+    private static final Pattern ROUTE = Pattern.compile("(?<!\\w)Route::(?=\\w)");
+    private static final Set<String> VERBS = Set.of("get", "post", "put", "patch", "delete", "options");
+    private static final Set<String> KNOWN_METHODS = Set.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
+    private static final Pattern PREFIX_OPTION = Pattern.compile("['\"]prefix['\"]\\s*=>\\s*['\"]([^'\"]*)['\"]");
+    private static final Pattern OTHER_FILE = Pattern.compile(
+        "(?:\\brequire(?:_once)?|\\binclude(?:_once)?)\\s*\\(?\\s*([^;]*?['\"][^'\"]+\\.php['\"])");
+    private static final Pattern ROUTING = Pattern.compile("->\\s*withRouting\\s*(\\()");
+    private static final Pattern NAMED_ARGUMENT = Pattern.compile("^(\\w+)\\s*:(?!:)\\s*(.*)$", Pattern.DOTALL);
+    private static final Pattern TEXT = Pattern.compile("['\"]([^'\"]*)['\"]");
+    private static final Pattern RESOURCE_KEY = Pattern.compile("['\"]([^'\"]+)['\"]\\s*=>");
+    private static final Pattern PHP_PATH = Pattern.compile("['\"]([^'\"]+\\.php)['\"]");
 
-    /**
-     * Regex to match Laravel resource routes.
-     * Matches: Route::resource('posts', PostController::class)
-     * Captures: (1) resource type (resource/apiResource), (2) resource name
-     */
-    private static final Pattern RESOURCE_ROUTE_PATTERN = Pattern.compile(
-        "Route::(resource|apiResource)\\s*\\(\\s*['\"]([^'\"]+)['\"]",
-        Pattern.CASE_INSENSITIVE
-    );
+    /** The file that loads another route file, and the path that it gives to all routes in it. */
+    private record Place(Path file, String prefix) {
+    }
 
     /**
      * Regex to match controller action from route definition.
@@ -97,16 +106,6 @@ public class LaravelApiScanner extends AbstractRegexScanner {
      */
     private static final Pattern PATH_PARAM_PATTERN = Pattern.compile(
         "\\{([a-zA-Z_][a-zA-Z0-9_]*)\\??\\}"
-    );
-
-    /**
-     * Regex to match route prefix definitions.
-     * Matches: Route::prefix('api/v1') or ['prefix' => 'admin']
-     * Captures: (1) prefix path
-     */
-    private static final Pattern PREFIX_PATTERN = Pattern.compile(
-        "(?:Route::prefix\\s*\\(\\s*['\"]([^'\"]+)['\"])|" +
-        "(?:['\"]prefix['\"]\\s*=>\\s*['\"]([^'\"]+)['\"])"
     );
 
     private static final String PHP_FILE_EXTENSION = "\\.php$";
@@ -160,9 +159,18 @@ public class LaravelApiScanner extends AbstractRegexScanner {
         context.findFiles(PATTERN_ROUTES_ROOT).forEach(routeFiles::add);
         context.findFiles(PATTERN_ROUTES_NESTED).forEach(routeFiles::add);
 
+        Map<Path, Place> places = new HashMap<>();
+        context.findFiles(PATTERN_PHP_FILES).forEach(file -> {
+            try {
+                findPlaces(file, places);
+            } catch (Exception e) {
+                log.debug("Failed to read {}: {}", file, e.getMessage());
+            }
+        });
+
         for (Path routeFile : routeFiles) {
             try {
-                parseRouteFile(routeFile, apiEndpoints);
+                parseRouteFile(routeFile, places, apiEndpoints);
             } catch (Exception e) {
                 log.warn("Failed to parse Laravel route file: {} - {}", routeFile, e.getMessage());
             }
@@ -176,7 +184,7 @@ public class LaravelApiScanner extends AbstractRegexScanner {
         for (Path phpFile : phpFiles) {
             try {
                 if (shouldScanFile(phpFile)) {
-                    parseRouteFile(phpFile, apiEndpoints);
+                    parseRouteFile(phpFile, places, apiEndpoints);
                 }
             } catch (Exception e) {
                 log.debug("Failed to parse PHP file for routes: {} - {}", phpFile, e.getMessage());
@@ -213,76 +221,162 @@ public class LaravelApiScanner extends AbstractRegexScanner {
     }
 
     /**
+     * Finds the files that a file loads routes from: {@code Route::prefix('api')->group(base_path('routes/api.php'))}.
+     */
+    private void findPlaces(Path file, Map<Path, Place> places) throws IOException {
+        String source = readFileContent(file);
+        if (!source.contains("Route::") && !source.contains("withRouting")) {
+            return;
+        }
+        String content = PhpArray.withoutComments(source);
+        RouteGroups groups = readGroups(content);
+        routes(content).forEach((position, calls) -> calls.call("group").ifPresent(group -> {
+            String last = group.arguments().isEmpty() ? "" : group.arguments().getLast();
+            if (!last.contains("{")) {
+                otherFile(file, last).ifPresent(other ->
+                    places.putIfAbsent(other, new Place(file, groups.prefix(RouteGroups.ANY, group.open() + 1))));
+            }
+        }));
+        Matcher required = OTHER_FILE.matcher(content);
+        while (required.find()) {
+            String prefix = groups.prefix(RouteGroups.ANY, required.start());
+            otherFile(file, required.group(1)).filter(other -> !prefix.isEmpty() || isRouteFile(file))
+                .ifPresent(other -> places.putIfAbsent(other, new Place(file, prefix)));
+        }
+        Matcher routing = ROUTING.matcher(content);
+        if (routing.find()) {
+            Map<String, String> arguments = new HashMap<>();
+            SourceText.arguments(content, routing.start(1)).stream().map(NAMED_ARGUMENT::matcher).filter(Matcher::find)
+                .forEach(argument -> arguments.put(argument.group(1), argument.group(2)));
+            String prefix = SourceText.literal(arguments.getOrDefault("apiPrefix", "'api'")).orElse("api");
+            otherFile(file, arguments.getOrDefault("api", "")).ifPresent(other ->
+                places.putIfAbsent(other, new Place(file, prefix)));
+        }
+    }
+
+    /** Finds a file by an expression such as {@code __DIR__.'/auth.php'} or {@code base_path('routes/api.php')}. */
+    private static Optional<Path> otherFile(Path file, String expression) {
+        Matcher path = PHP_PATH.matcher(expression);
+        if (!path.find()) {
+            return Optional.empty();
+        }
+        String relative = path.group(1).replaceFirst("^/+", "");
+        if (expression.contains("__DIR__")) {
+            return Optional.of(file.resolveSibling(relative).normalize()).filter(Files::isRegularFile);
+        }
+        return Stream.iterate(file.getParent(), Objects::nonNull, Path::getParent).limit(8)
+            .map(directory -> directory.resolve(relative).normalize()).filter(Files::isRegularFile).findFirst();
+    }
+
+    private static String prefix(Path file, Map<Path, Place> places, Set<Path> visited) {
+        Place place = places.get(file.normalize());
+        return place == null || !visited.add(file) ? ""
+            : RouteGroups.join(prefix(place.file(), places, visited), place.prefix());
+    }
+
+    private static Map<Integer, PhpCalls> routes(String content) {
+        Map<Integer, PhpCalls> routes = new TreeMap<>();
+        ROUTE.matcher(content).results().forEach(route -> routes.put(route.start(), PhpCalls.read(content, route.end())));
+        return routes;
+    }
+
+    /** Returns the path that a route or a group gets from the calls next to it. */
+    private static String ownPrefix(PhpCalls calls) {
+        String prefix = "";
+        for (PhpCalls.Call call : calls.calls()) {
+            if (call.name().equals("prefix")) {
+                prefix = RouteGroups.join(prefix, call.text(0).orElse(""));
+            } else if (call.name().equals("group") && !call.arguments().isEmpty()) {
+                Matcher option = PREFIX_OPTION.matcher(call.arguments().getFirst());
+                if (call.arguments().size() > 1 && option.find()) {
+                    prefix = RouteGroups.join(prefix, option.group(1));
+                }
+            }
+        }
+        return prefix;
+    }
+
+    private static RouteGroups readGroups(String content) {
+        RouteGroups groups = new RouteGroups();
+        routes(content).forEach((position, calls) -> calls.call("group").ifPresent(group ->
+            groups.add(RouteGroups.ANY, RouteGroups.ANY, ownPrefix(calls), position, group.open() + 1, group.close())));
+        return groups;
+    }
+
+    /**
      * Parses a PHP file for Laravel route definitions.
      */
-    private void parseRouteFile(Path file, List<ApiEndpoint> apiEndpoints) throws IOException {
-        String content = readFileContent(file);
+    private void parseRouteFile(Path file, Map<Path, Place> places, List<ApiEndpoint> apiEndpoints) throws IOException {
+        String content = PhpArray.withoutComments(readFileContent(file));
         String componentId = extractComponentId(file);
+        RouteGroups groups = readGroups(content);
+        String filePrefix = prefix(file, places, new HashSet<>());
 
-        // Detect any global prefix from the file
-        String globalPrefix = extractGlobalPrefix(content);
-
-        // Extract individual route definitions
-        extractMethodRoutes(content, componentId, globalPrefix, apiEndpoints);
-
-        // Extract resource routes
-        extractResourceRoutes(content, componentId, globalPrefix, apiEndpoints);
+        routes(content).forEach((position, calls) -> {
+            if (calls.call("group").isPresent()) {
+                return;
+            }
+            String prefix = RouteGroups.join(RouteGroups.join(filePrefix, groups.prefix(RouteGroups.ANY, position)), ownPrefix(calls));
+            for (PhpCalls.Call call : calls.calls()) {
+                String name = call.name().toLowerCase(Locale.ROOT);
+                if (VERBS.contains(name) || name.equals("any")) {
+                    call.text(0).ifPresent(path ->
+                        addRoute(componentId, name.toUpperCase(Locale.ROOT), prefix, path, call, content, apiEndpoints));
+                    return;
+                } else if (name.equals("match")) {
+                    call.text(1).ifPresent(path -> TEXT.matcher(call.arguments().getFirst()).results()
+                        .map(method -> method.group(1).toUpperCase(Locale.ROOT)).filter(KNOWN_METHODS::contains)
+                        .forEach(method -> addRoute(componentId, method, prefix, path, call, content, apiEndpoints)));
+                    return;
+                } else if (name.matches("(?:api)?resource")) {
+                    call.text(0).ifPresent(resource -> addResource(componentId, prefix, resource, name.startsWith("api"), calls, apiEndpoints));
+                    return;
+                } else if (name.matches("(?:api)?resources") && !call.arguments().isEmpty()) {
+                    RESOURCE_KEY.matcher(call.arguments().getFirst()).results().forEach(resource ->
+                        addResource(componentId, prefix, resource.group(1), name.startsWith("api"), calls, apiEndpoints));
+                    return;
+                }
+            }
+        });
     }
 
-    /**
-     * Extracts method-based routes (Route::get, Route::post, etc.)
-     */
-    private void extractMethodRoutes(String content, String componentId, String globalPrefix,
-                                     List<ApiEndpoint> apiEndpoints) {
-        Matcher matcher = ROUTE_METHOD_PATTERN.matcher(content);
-
-        while (matcher.find()) {
-            String httpMethod = matcher.group(1).toUpperCase();
-            String path = matcher.group(2);
-
-            // Apply global prefix if present
-            String fullPath = applyPrefix(globalPrefix, path);
-
-            // Try to extract controller and action
-            String description = extractControllerAction(content, matcher.end());
-
-            // Extract path parameters
-            List<String> pathParams = extractPathParameters(path);
-            String requestSchema = pathParams.isEmpty() ? null : SCHEMA_PATH_PREFIX + String.join(", ", pathParams);
-
-            ApiEndpoint endpoint = new ApiEndpoint(
-                componentId,
-                ApiType.REST,
-                fullPath,
-                httpMethod,
-                description,
-                requestSchema,
-                null,  // Response schema not determinable from routes
-                null   // Authentication from middleware, not extracted here
-            );
-
-            apiEndpoints.add(endpoint);
-            log.debug("Found Laravel route: {} {}", httpMethod, fullPath);
-        }
+    private void addRoute(
+        String componentId, String method, String prefix, String path, PhpCalls.Call call, String content, List<ApiEndpoint> apiEndpoints
+    ) {
+        String fullPath = absolute(RouteGroups.join(prefix, path));
+        List<String> parameters = extractPathParameters(fullPath);
+        apiEndpoints.add(new ApiEndpoint(componentId, ApiType.REST, fullPath, method,
+            controllerAction(content.substring(call.open(), call.close() + 1)),
+            parameters.isEmpty() ? null : SCHEMA_PATH_PREFIX + String.join(", ", parameters), null, null));
+        log.debug("Found Laravel route: {} {}", method, fullPath);
     }
 
-    /**
-     * Extracts resource routes (Route::resource, Route::apiResource).
-     */
-    private void extractResourceRoutes(String content, String componentId, String globalPrefix,
-                                       List<ApiEndpoint> apiEndpoints) {
-        Matcher matcher = RESOURCE_ROUTE_PATTERN.matcher(content);
+    private static String absolute(String path) {
+        return path.startsWith("/") ? path : "/" + path;
+    }
 
-        while (matcher.find()) {
-            String resourceType = matcher.group(1).toLowerCase();
-            String resourceName = matcher.group(2);
-
-            String basePath = applyPrefix(globalPrefix, "/" + resourceName);
-
-            // Generate standard REST endpoints for resource
-            boolean isApiResource = "apiresource".equals(resourceType);
-            generateResourceEndpoints(basePath, resourceName, componentId, isApiResource, apiEndpoints);
+    /** Adds the routes of a resource. In {@code photos.comments}, each part before the last has a parameter. */
+    private void addResource(
+        String componentId, String prefix, String resource, boolean isApiResource, PhpCalls calls, List<ApiEndpoint> apiEndpoints
+    ) {
+        String[] parts = resource.split("\\.");
+        StringBuilder path = new StringBuilder(prefix);
+        for (int i = 0; i < parts.length - 1; i++) {
+            path.append('/').append(parts[i]).append("/{").append(parameter(parts[i])).append('}');
         }
+        List<ApiEndpoint> all = new ArrayList<>();
+        generateResourceEndpoints(absolute(RouteGroups.join(path.toString(), parts[parts.length - 1])),
+            parts[parts.length - 1], componentId, isApiResource, all);
+        Optional<List<String>> only = calls.call("only").map(PhpCalls.Call::texts);
+        List<String> except = calls.call("except").map(PhpCalls.Call::texts).orElse(List.of());
+        all.stream().filter(endpoint -> {
+            String action = endpoint.description().substring(endpoint.description().lastIndexOf('.') + 1);
+            return only.map(actions -> actions.contains(action)).orElse(true) && !except.contains(action);
+        }).forEach(apiEndpoints::add);
+    }
+
+    private String parameter(String resource) {
+        return getSingularForm(resource.substring(resource.lastIndexOf('/') + 1)).replace('-', '_');
     }
 
     /**
@@ -290,7 +384,7 @@ public class LaravelApiScanner extends AbstractRegexScanner {
      */
     private void generateResourceEndpoints(String basePath, String resourceName, String componentId,
                                            boolean isApiResource, List<ApiEndpoint> apiEndpoints) {
-        String singularParam = "{" + getSingularForm(resourceName) + "}";
+        String singularParam = "{" + parameter(resourceName) + "}";
 
         // Standard resource routes
         // index - GET /resources
@@ -372,81 +466,14 @@ public class LaravelApiScanner extends AbstractRegexScanner {
         return plural;
     }
 
-    /**
-     * Extracts controller@action from the route definition context.
-     */
-    private String extractControllerAction(String content, int searchStart) {
-        // Look for controller action within the next 200 characters
-        int endIndex = Math.min(searchStart + 200, content.length());
-        String searchArea = content.substring(searchStart, endIndex);
-
-        Matcher matcher = CONTROLLER_ACTION_PATTERN.matcher(searchArea);
-        if (matcher.find()) {
-            String controller = matcher.group(1) != null ? matcher.group(1) : matcher.group(3);
-            String action = matcher.group(2) != null ? matcher.group(2) : matcher.group(4);
-
-            if (controller != null && action != null) {
-                // Extract just the class name without namespace
-                int lastBackslash = controller.lastIndexOf('\\');
-                if (lastBackslash >= 0) {
-                    controller = controller.substring(lastBackslash + 1);
-                }
-                return controller + "@" + action;
-            }
+    private static String controllerAction(String arguments) {
+        Matcher matcher = CONTROLLER_ACTION_PATTERN.matcher(arguments);
+        if (!matcher.find()) {
+            return null;
         }
-        return null;
-    }
-
-    /**
-     * Extracts a global route prefix from the file content.
-     */
-    private String extractGlobalPrefix(String content) {
-        Matcher matcher = PREFIX_PATTERN.matcher(content);
-        if (matcher.find()) {
-            String prefix = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
-            return prefix != null ? prefix : "";
-        }
-        return "";
-    }
-
-    /**
-     * Applies a prefix to a path, normalizing slashes.
-     */
-    private String applyPrefix(String prefix, String path) {
-        if (prefix == null || prefix.isEmpty()) {
-            return normalizePath(path);
-        }
-
-        String normalizedPrefix = prefix.startsWith("/") ? prefix : "/" + prefix;
-        String normalizedPath = path.startsWith("/") ? path : "/" + path;
-
-        // Avoid double slashes
-        if (normalizedPrefix.endsWith("/") && normalizedPath.startsWith("/")) {
-            normalizedPath = normalizedPath.substring(1);
-        }
-
-        return normalizePath(normalizedPrefix + normalizedPath);
-    }
-
-    /**
-     * Normalizes a path to ensure it starts with / and has no trailing slash.
-     */
-    private String normalizePath(String path) {
-        if (path == null || path.isEmpty()) {
-            return "/";
-        }
-
-        String normalized = path.startsWith("/") ? path : "/" + path;
-
-        // Remove trailing slash unless it's the root path
-        if (normalized.length() > 1 && normalized.endsWith("/")) {
-            normalized = normalized.substring(0, normalized.length() - 1);
-        }
-
-        // Replace multiple slashes with single slash
-        normalized = normalized.replaceAll("/+", "/");
-
-        return normalized;
+        String controller = matcher.group(1) != null ? matcher.group(1) : matcher.group(3);
+        String action = matcher.group(2) != null ? matcher.group(2) : matcher.group(4);
+        return controller.substring(controller.lastIndexOf('\\') + 1) + "@" + action;
     }
 
     /**

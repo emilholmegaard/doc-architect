@@ -3,10 +3,8 @@ package com.docarchitect.core.scanner.impl.python;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -74,8 +72,6 @@ public class FastAPIScanner extends AbstractRegexScanner {
 
     private static final Pattern SCALAR_TYPE = Pattern.compile(
         "(?:int|str|float|bool|bytes|UUID|datetime|date|time|timedelta|Decimal|Literal|EmailStr)");
-    private static final Pattern ROUTER_PREFIX = Pattern.compile(
-        "(?m)^\\s*(\\w+)\\s*(?::\\s*\\w+\\s*)?=\\s*(?:\\w+\\.)?APIRouter\\((?:[^()]|\\([^()]*\\))*?\\bprefix\\s*=\\s*['\"]([^'\"]*)['\"]");
     private static final Pattern DEPENDENCY_ALIAS = Pattern.compile(
         "(?m)^(\\w+)\\s*(?::\\s*TypeAlias\\s*)?=\\s*Annotated\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*?\\b(?:Depends|Security)\\(");
     private static final Pattern DEPENDENCY = Pattern.compile("\\b(?:Depends|Security|Cookie|Form|File)\\(");
@@ -94,10 +90,10 @@ public class FastAPIScanner extends AbstractRegexScanner {
     /**
      * Regex to match FastAPI decorator: @app.get("/users") or @router.post("/items") or @api.get("/v1").
      * Matches any valid Python identifier (variable name) before the HTTP method.
-     * Captures: (1) variable name, (2) HTTP method, (3) path.
+     * Captures: (1) variable name, (2) HTTP method, (3) or (4) path, which is empty for the path of the router itself.
      */
     private static final Pattern DECORATOR_PATTERN = Pattern.compile(
-        "@([a-zA-Z_][a-zA-Z0-9_]*)\\.(get|post|put|delete|patch)\\s*\\(\\s*['\"](.+?)['\"]"
+        "@([a-zA-Z_][a-zA-Z0-9_]*)\\.(get|post|put|delete|patch)\\s*\\(\\s*(?:path\\s*=\\s*)?(?:\"([^\"]*)\"|'([^']*)')"
     );
 
     /**
@@ -174,9 +170,10 @@ public class FastAPIScanner extends AbstractRegexScanner {
         }
 
         Set<String> dependencyAliases = dependencyAliases(pythonFiles);
+        PythonRouters routers = PythonRouters.read(context.rootPath(), pythonFiles);
         for (Path pythonFile : pythonFiles) {
             try {
-                parsePythonFile(pythonFile, apiEndpoints, dependencyAliases);
+                parsePythonFile(pythonFile, PythonRouters.moduleName(context.rootPath(), pythonFile), routers, apiEndpoints, dependencyAliases);
             } catch (Exception e) {
                 log.warn("Failed to parse Python file: {} - {}", pythonFile, e.getMessage());
             }
@@ -196,13 +193,10 @@ public class FastAPIScanner extends AbstractRegexScanner {
     }
 
     private void parsePythonFile(
-        Path file, List<ApiEndpoint> apiEndpoints, Set<String> dependencyAliases
+        Path file, String module, PythonRouters routers, List<ApiEndpoint> apiEndpoints, Set<String> dependencyAliases
     ) throws IOException {
         List<String> lines = readFileLines(file);
         String componentId = extractModuleName(file);
-        Map<String, String> prefixes = new HashMap<>();
-        ROUTER_PREFIX.matcher(String.join("\n", lines)).results()
-            .forEach(match -> prefixes.put(match.group(1), match.group(2)));
 
         for (int i = 0; i < lines.size(); i++) {
             String decoratorText = extractDecoratorText(lines, i);
@@ -213,19 +207,13 @@ public class FastAPIScanner extends AbstractRegexScanner {
             Matcher decoratorMatcher = DECORATOR_PATTERN.matcher(decoratorText);
             if (decoratorMatcher.find()) {
                 int functionStartIndex = findFunctionStartIndex(lines, i);
-                ApiEndpoint endpoint = createEndpointFromDecorator(
-                    decoratorMatcher,
-                    lines,
-                    functionStartIndex,
-                    componentId,
-                    decoratorText,
-                    prefixes.getOrDefault(decoratorMatcher.group(1), ""),
-                    dependencyAliases
-                );
-
-                if (endpoint != null) {
-                    apiEndpoints.add(endpoint);
-                    log.debug("Found FastAPI endpoint: {} {}", endpoint.method(), endpoint.path());
+                for (String prefix : routers.prefixes(module, decoratorMatcher.group(1))) {
+                    ApiEndpoint endpoint = createEndpointFromDecorator(
+                        decoratorMatcher, lines, functionStartIndex, componentId, decoratorText, prefix, dependencyAliases);
+                    if (endpoint != null) {
+                        apiEndpoints.add(endpoint);
+                        log.debug("Found FastAPI endpoint: {} {}", endpoint.method(), endpoint.path());
+                    }
                 }
             }
         }
@@ -322,7 +310,8 @@ public class FastAPIScanner extends AbstractRegexScanner {
             Set<String> dependencyAliases) {
 
         String httpMethod = decoratorMatcher.group(2).toUpperCase();
-        String path = prefix + decoratorMatcher.group(3);
+        String route = decoratorMatcher.group(3) == null ? decoratorMatcher.group(4) : decoratorMatcher.group(3);
+        String path = (prefix + route).isEmpty() ? "/" : prefix + route;
 
         String functionLine = findNextFunctionDefinition(lines, functionStartIndex);
         if (functionLine == null) {

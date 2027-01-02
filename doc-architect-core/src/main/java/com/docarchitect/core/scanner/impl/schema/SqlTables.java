@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 /**
  * The tables after all SQL files of a directory have run in order. Later files add, rename and remove columns, keys and tables.
  */
-final class SqlTables {
+public final class SqlTables {
 
     /** A name with or without quotes and schema, for example {@code public."users"}. The group is the last part. */
     private static final String NAME = "(?:[\"`\\[]?\\w+[\"`\\]]?\\.)*[\"`\\[]?(\\w+)[\"`\\]]?";
@@ -75,7 +75,7 @@ final class SqlTables {
      * @param content SQL
      * @param canDrop false if the file can be a script that cleans up, instead of a step in the history of the database
      */
-    void run(String source, String content, boolean canDrop) {
+    public void run(String source, String content, boolean canDrop) {
         String sql = COMMENT.matcher(UNDO.matcher(content).replaceFirst("")).replaceAll("");
         Matcher statement = STATEMENT.matcher(sql);
         int position = 0;
@@ -186,7 +186,7 @@ final class SqlTables {
      *
      * @return one entity for each table that is left
      */
-    List<DataEntity> entities() {
+    public List<DataEntity> entities() {
         return tables.values().stream().map(table -> new DataEntity(table.source, table.name, "table",
             new ArrayList<>(table.fields.values()), table.primaryKey, "Database table: " + table.name)).toList();
     }
@@ -197,7 +197,7 @@ final class SqlTables {
      * @param technology technology of the relationships
      * @return one relationship for each key
      */
-    List<Relationship> relationships(String technology) {
+    public List<Relationship> relationships(String technology) {
         List<Relationship> result = new ArrayList<>();
         for (Table table : tables.values()) {
             for (Key key : table.keys) {

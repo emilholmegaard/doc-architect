@@ -28,7 +28,8 @@ import java.util.stream.Stream;
  */
 final class ProjectScanner {
 
-    private static final String SQL_SCANNER = "sql-migration";
+    /** Scanners that read how the database is created. */
+    private static final Set<String> SQL_SCANNERS = Set.of("sql-migration", "laravel-migration");
 
     static final String DEFAULT_CONFIG_FILE = "docarchitect.yaml";
 
@@ -441,7 +442,7 @@ final class ProjectScanner {
                 allDependencies.addAll(result.dependencies());
                 allApiEndpoints.addAll(result.apiEndpoints());
                 allMessageFlows.addAll(result.messageFlows());
-                (result.scannerId().equals(SQL_SCANNER) ? sqlTables : allDataEntities).addAll(result.dataEntities());
+                (SQL_SCANNERS.contains(result.scannerId()) ? sqlTables : allDataEntities).addAll(result.dataEntities());
                 allRelationships.addAll(result.relationships());
             }
         }
@@ -459,7 +460,10 @@ final class ProjectScanner {
         allApiEndpoints.replaceAll(references::link);
         allMessageFlows.replaceAll(references::link);
         allDataEntities.replaceAll(references::link);
-        allRelationships.replaceAll(references::link);
+        // A table can have the same name as a service
+        Set<String> tableNames = allDataEntities.stream().map(DataEntity::name).collect(java.util.stream.Collectors.toSet());
+        allRelationships.replaceAll(link -> "SQL".equals(link.technology()) && tableNames.contains(link.sourceId())
+            && tableNames.contains(link.targetId()) ? link : references.link(link));
 
         ServiceDirectories directories = new ServiceDirectories(projectPath, repositoryNamesByPath(config), allComponents);
         allMessageFlows = directories.addServices(allMessageFlows);

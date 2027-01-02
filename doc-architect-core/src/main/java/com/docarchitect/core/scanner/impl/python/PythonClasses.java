@@ -80,6 +80,16 @@ final class PythonClasses {
         return result;
     }
 
+    /**
+     * Returns the statements of a file. Those over several lines are joined, and comments are left out.
+     *
+     * @param source Python code
+     * @return statements in order, without indentation
+     */
+    static List<String> statements(String source) {
+        return lines(source).stream().map(Line::text).toList();
+    }
+
     private static List<String> bases(String text, int open) {
         return SourceText.arguments(text, open).stream().filter(base -> !base.contains("="))
             .map(base -> base.replaceFirst("\\s*\\[.*", "")).toList();

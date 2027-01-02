@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -15,6 +16,7 @@ import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
+import com.docarchitect.core.scanner.base.SourceText;
 import com.docarchitect.core.util.Technologies;
 
 /**
@@ -66,62 +68,20 @@ public class FlaskScanner extends AbstractRegexScanner {
 
     // HTTP Methods
     private static final String HTTP_METHOD_GET = "GET";
-    private static final String HTTP_METHOD_POST = "POST";
-    private static final String HTTP_METHOD_PUT = "PUT";
-    private static final String HTTP_METHOD_DELETE = "DELETE";
-    private static final String HTTP_METHOD_PATCH = "PATCH";
-
-    // Python syntax
-    private static final String PYTHON_DEF_KEYWORD = "def ";
 
     // Parsing constants
-    private static final int FUNCTION_SEARCH_WINDOW = 5;
     private static final String DEFAULT_RESPONSE_SCHEMA = "dict";
 
-    // Regex group indices for decorators
-    private static final int DECORATOR_APP_VAR_GROUP = 1;
-    private static final int DECORATOR_METHOD_GROUP = 2;
-    private static final int DECORATOR_PATH_GROUP = 3;
-    private static final int LEGACY_DECORATOR_PATH_GROUP = 2;
-    private static final int LEGACY_DECORATOR_METHODS_GROUP = 3;
-    private static final int FUNCTION_NAME_GROUP = 1;
-    private static final int FUNCTION_PARAMS_GROUP = 2;
+    // Regex group indices for path parameters
     private static final int PATH_PARAM_TYPE_GROUP = 1;
     private static final int PATH_PARAM_NAME_GROUP = 2;
 
-    /**
-     * Regex for modern Flask 2.0+ decorators: @app.get("/users").
-     * Captures: (1) app variable name, (2) HTTP method, (3) path.
-     */
-    private static final Pattern MODERN_DECORATOR = Pattern.compile(
-        "@(\\w+)\\.(get|post|put|delete|patch)\\s*\\(\\s*['\"](.+?)['\"]"
-    );
-
-    /**
-     * Regex for legacy Flask decorators with methods: @app.route("/users", methods=["GET", "POST"]).
-     * Captures: (1) app variable name, (2) path, (3) methods list.
-     */
-    private static final Pattern LEGACY_DECORATOR = Pattern.compile(
-        "@(\\w+)\\.route\\s*\\(\\s*['\"](.+?)['\"].*?methods\\s*=\\s*\\[(.+?)\\]",
-        Pattern.DOTALL
-    );
-
-    /**
-     * Regex for simple route decorator without methods: @app.route("/users").
-     * Captures: (1) app variable name, (2) path.
-     * Defaults to GET method.
-     */
-    private static final Pattern SIMPLE_ROUTE = Pattern.compile(
-        "@(\\w+)\\.route\\s*\\(\\s*['\"](.+?)['\"]"
-    );
-
-    /**
-     * Regex for function definition: def get_user(user_id):.
-     * Captures: (1) function name, (2) parameters.
-     */
-    private static final Pattern FUNCTION_PATTERN = Pattern.compile(
-        "def\\s+(\\w+)\\s*\\((.*)\\):"
-    );
+    /** A route: {@code @app.get("/users")} or {@code @users.route("/", methods=["GET", "POST"])}. */
+    private static final Pattern DECORATOR = Pattern.compile("^@(\\w+)\\.(route|get|post|put|delete|patch)\\s*(\\()");
+    private static final Pattern FUNCTION = Pattern.compile("^(?:async\\s+)?def\\s+(\\w+)\\s*(\\()");
+    private static final Pattern METHODS = Pattern.compile("^methods\\s*=\\s*(.+)", Pattern.DOTALL);
+    private static final Pattern RULE = Pattern.compile("^(?:rule\\s*=\\s*)?([rb]?['\"][^'\"]*['\"])$");
+    private static final Pattern WORD = Pattern.compile("['\"](\\w+)['\"]");
 
     /**
      * Regex to extract path parameters: <user_id> or <int:user_id>.
@@ -174,9 +134,10 @@ public class FlaskScanner extends AbstractRegexScanner {
             return emptyResult();
         }
 
+        PythonRouters routers = PythonRouters.read(context.rootPath(), pythonFiles);
         for (Path pythonFile : pythonFiles) {
             try {
-                parsePythonFile(pythonFile, apiEndpoints);
+                parsePythonFile(pythonFile, PythonRouters.moduleName(context.rootPath(), pythonFile), routers, apiEndpoints);
             } catch (Exception e) {
                 log.warn("Failed to parse Python file: {} - {}", pythonFile, e.getMessage());
             }
@@ -195,106 +156,59 @@ public class FlaskScanner extends AbstractRegexScanner {
         );
     }
 
-    private void parsePythonFile(Path file, List<ApiEndpoint> apiEndpoints) throws IOException {
-        List<String> lines = readFileLines(file);
+    private void parsePythonFile(
+        Path file, String module, PythonRouters routers, List<ApiEndpoint> apiEndpoints
+    ) throws IOException {
+        String content = readFileContent(file);
+        if (content.contains("fastapi") && !content.toLowerCase(Locale.ROOT).contains("flask")) {
+            return; // FastAPI has the same decorators
+        }
         String componentId = extractModuleName(file);
-
-        for (int i = 0; i < lines.size(); i++) {
-            String line = lines.get(i).trim();
-
-            // Try modern decorator style first
-            Matcher modernMatcher = MODERN_DECORATOR.matcher(line);
-            if (modernMatcher.find()) {
-                String httpMethod = modernMatcher.group(DECORATOR_METHOD_GROUP).toUpperCase();
-                String path = modernMatcher.group(DECORATOR_PATH_GROUP);
-                extractEndpoint(lines, i, componentId, httpMethod, path, apiEndpoints);
-                continue;
-            }
-
-            // Try legacy decorator with methods
-            Matcher legacyMatcher = LEGACY_DECORATOR.matcher(line);
-            if (legacyMatcher.find()) {
-                String path = legacyMatcher.group(LEGACY_DECORATOR_PATH_GROUP);
-                String methodsStr = legacyMatcher.group(LEGACY_DECORATOR_METHODS_GROUP);
-                List<String> methods = extractMethods(methodsStr);
-
-                for (String method : methods) {
-                    extractEndpoint(lines, i, componentId, method, path, apiEndpoints);
+        List<String> decorators = new ArrayList<>();
+        for (String statement : PythonClasses.statements(content)) {
+            Matcher function = FUNCTION.matcher(statement);
+            if (statement.startsWith("@")) {
+                decorators.add(statement);
+            } else {
+                if (function.find()) {
+                    String parameters = String.join(", ", SourceText.arguments(statement, function.start(2)));
+                    for (String decorator : decorators) {
+                        addEndpoints(decorator, module, routers, componentId, function.group(1), parameters, apiEndpoints);
+                    }
                 }
-                continue;
-            }
-
-            // Try simple route decorator (defaults to GET)
-            Matcher simpleMatcher = SIMPLE_ROUTE.matcher(line);
-            if (simpleMatcher.find()) {
-                String path = simpleMatcher.group(LEGACY_DECORATOR_PATH_GROUP);
-                extractEndpoint(lines, i, componentId, HTTP_METHOD_GET, path, apiEndpoints);
+                decorators.clear();
             }
         }
     }
 
-    /**
-     * Extracts HTTP methods from methods list string.
-     * Example: '"GET", "POST"' → [GET, POST]
-     */
-    private List<String> extractMethods(String methodsStr) {
-        List<String> methods = new ArrayList<>();
-        String[] parts = methodsStr.split(",");
-        for (String part : parts) {
-            String method = part.trim().replaceAll("['\"]", "");
-            if (!method.isEmpty()) {
-                methods.add(method.toUpperCase());
+    private void addEndpoints(
+        String decorator, String module, PythonRouters routers, String componentId, String function, String parameters,
+        List<ApiEndpoint> apiEndpoints
+    ) {
+        Matcher route = DECORATOR.matcher(decorator);
+        if (!route.find()) {
+            return;
+        }
+        List<String> arguments = SourceText.arguments(decorator, route.start(3));
+        String rule = arguments.stream().map(RULE::matcher).filter(Matcher::matches).findFirst()
+            .flatMap(match -> SourceText.literal(match.group(1).replaceFirst("^[rb]", ""))).orElse(null);
+        if (rule == null) {
+            return;
+        }
+        List<String> methods = route.group(2).equals("route")
+            ? arguments.stream().map(METHODS::matcher).filter(Matcher::find).findFirst()
+                .map(match -> WORD.matcher(match.group(1)).results().map(word -> word.group(1).toUpperCase(Locale.ROOT)).toList())
+                .filter(list -> !list.isEmpty()).orElse(List.of(HTTP_METHOD_GET))
+            : List.of(route.group(2).toUpperCase(Locale.ROOT));
+        for (String prefix : routers.prefixes(module, route.group(1))) {
+            String path = (prefix + rule).isEmpty() ? "/" : prefix + rule;
+            String requestSchema = buildRequestSchema(extractPathParameters(path), parameters);
+            for (String method : methods) {
+                apiEndpoints.add(new ApiEndpoint(componentId, ApiType.REST, path, method, componentId + "." + function,
+                    requestSchema, DEFAULT_RESPONSE_SCHEMA, null));
+                log.debug("Found Flask endpoint: {} {} -> {}", method, path, function);
             }
         }
-        return methods;
-    }
-
-    /**
-     * Extracts endpoint information and creates ApiEndpoint record.
-     */
-    private void extractEndpoint(List<String> lines, int decoratorLineIndex, String componentId,
-                                  String httpMethod, String path, List<ApiEndpoint> apiEndpoints) {
-        // Find the function definition
-        String functionLine = findNextFunctionDefinition(lines, decoratorLineIndex + 1);
-        if (functionLine != null) {
-            Matcher funcMatcher = FUNCTION_PATTERN.matcher(functionLine);
-            if (funcMatcher.find()) {
-                String functionName = funcMatcher.group(FUNCTION_NAME_GROUP);
-                String parameters = funcMatcher.group(FUNCTION_PARAMS_GROUP);
-
-                // Extract path parameters
-                List<String> pathParams = extractPathParameters(path);
-
-                String requestSchema = buildRequestSchema(pathParams, parameters);
-
-                ApiEndpoint endpoint = new ApiEndpoint(
-                    componentId,
-                    ApiType.REST,
-                    path,
-                    httpMethod,
-                    componentId + "." + functionName,
-                    requestSchema,
-                    DEFAULT_RESPONSE_SCHEMA,
-                    null
-                );
-
-                apiEndpoints.add(endpoint);
-                log.debug("Found Flask endpoint: {} {} -> {}", httpMethod, path, functionName);
-            }
-        }
-    }
-
-    /**
-     * Finds the next function definition starting from the given line index.
-     */
-    private String findNextFunctionDefinition(List<String> lines, int startIndex) {
-        for (int i = startIndex; i < Math.min(startIndex + FUNCTION_SEARCH_WINDOW, lines.size()); i++) {
-            String line = lines.get(i).trim();
-            if (line.startsWith(PYTHON_DEF_KEYWORD)) {
-                return line;
-            }
-        }
-        return null;
     }
 
     /**
