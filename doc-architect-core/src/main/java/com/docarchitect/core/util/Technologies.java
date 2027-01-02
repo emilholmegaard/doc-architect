@@ -57,6 +57,8 @@ public final class Technologies {
 
     /** Technology identifier for PHP. */
     public static final String PHP = "php";
+    public static final String RUST = "rust";
+    public static final String ELIXIR = "elixir";
 
     private Technologies() {
         // Prevent instantiation

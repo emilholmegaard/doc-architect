@@ -31,7 +31,7 @@ Directories that never hold a project's own code, such as `node_modules`, `targe
 ## Code that isn't read
 
 No tool knows every framework. If a project has code that no scanner reads, the result says so, for example
-"NestJS (24 files): endpoints are not in the result, because there is no scanner for it" or "Go: 40 files look like an API, but no endpoints were
+"Fastify (24 files): endpoints are not in the result, because there is no scanner for it" or "Go: 40 files look like an API, but no endpoints were
 found". The messages are in the output of `scan`, in `index.md` under Known Gaps, and in the answer of `architecture_overview` in the
 [MCP server](ai-assistants.md).
 
@@ -41,15 +41,20 @@ What is read today:
 |----------|----------|-----------|---------------|----------|-------------------------|
 | Java | yes | Spring, JAX-RS, Micronaut, gRPC | JPA, MongoDB | Kafka, RabbitMQ | yes |
 | Kotlin | yes | Spring, Micronaut | no | no | no |
-| C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework | Kafka, event bus | only from .NET Aspire or settings |
-| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs | no | only from settings |
-| Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy | Celery, Faust | only from settings |
-| PHP | yes | Laravel, Symfony | Eloquent, Doctrine | no | only from settings |
-| Ruby | yes | Rails | no | Sidekiq | only from settings |
-| JavaScript, TypeScript | yes | Express | no | no | only from settings |
-| Rust, Swift, Scala and others | no | no | no | no | no |
+| C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework | Kafka, event bus | .NET Aspire, and URLs with the name of a service |
+| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs | no | URLs with the name of a service |
+| Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy | Celery, Faust | URLs with the name of a service |
+| PHP | yes | Laravel, Symfony | Eloquent, Doctrine | no | URLs with the name of a service |
+| Ruby | yes | Rails | Rails schema and models | Sidekiq | URLs with the name of a service |
+| JavaScript, TypeScript | yes | Express, NestJS, Next.js | Prisma, TypeORM, MikroORM, Drizzle, Mongoose for NestJS | no | URLs with the name of a service |
+| Rust | yes | Actix Web, Axum, Rocket | Diesel | no | URLs with the name of a service |
+| Elixir | yes | Phoenix | Ecto | no | URLs with the name of a service |
+| Swift, Scala, Dart and others | no | no | no | no | no |
 
-[ADR-030](adrs/030-routes-and-blind-spots.md) explains the choices.
+Settings in Docker Compose, Kubernetes, `.env` files and mounted files such as `nginx.conf` show the connections for every language.
+
+[ADR-030](adrs/030-routes-and-blind-spots.md) and [ADR-031](adrs/031-measure-with-open-source-systems.md) explain the choices. The
+[benchmark](https://github.com/emilholmegaard/doc-architect/tree/main/benchmark) measures the result with twelve open source systems.
 
 ## Package dependencies
 
@@ -212,6 +217,7 @@ Group: `ruby`
 | `ruby-services` | Ruby Service Scanner | 80 |
 | `rails-api` | Rails API Scanner | 50 |
 | `rails-route` | Rails Route Scanner | 50 |
+| `rails-schema` | Rails Schema Scanner | 55 |
 | `sidekiq-jobs` | Sidekiq Job Scanner | 50 |
 
 ### PHP
@@ -240,6 +246,32 @@ Group: `javascript`
 | `javascript-services` | JavaScript Service Scanner | 80 |
 | `javascript-package-dependencies` | JavaScript/TypeScript Package Dependency Scanner | 80 |
 | `express-api` | Express.js API Scanner | 50 |
+| `nestjs-api` | NestJS API Scanner | 55 |
+| `nextjs-api` | Next.js API Scanner | 55 |
+| `prisma-schema` | Prisma Schema Scanner | 55 |
+| `typescript-entities` | TypeScript Entity Scanner | 55 |
+
+### Rust
+
+Group: `rust`
+
+| ID | Scanner | Priority |
+|----|---------|----------|
+| `cargo-dependencies` | Cargo Dependency Scanner | 10 |
+| `rust-services` | Rust Service Scanner | 80 |
+| `rust-api` | Rust API Scanner | 55 |
+| `diesel-schema` | Diesel Schema Scanner | 55 |
+
+### Elixir
+
+Group: `elixir`
+
+| ID | Scanner | Priority |
+|----|---------|----------|
+| `mix-dependencies` | Mix Dependency Scanner | 10 |
+| `elixir-services` | Elixir Service Scanner | 80 |
+| `phoenix-api` | Phoenix API Scanner | 55 |
+| `ecto-schemas` | Ecto Schema Scanner | 55 |
 
 ### Messaging
 

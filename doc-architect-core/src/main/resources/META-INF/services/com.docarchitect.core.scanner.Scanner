@@ -90,3 +90,16 @@ com.docarchitect.core.scanner.impl.php.PhpServiceScanner
 com.docarchitect.core.scanner.impl.php.PhpPackageDependencyScanner
 com.docarchitect.core.scanner.impl.php.LaravelDeploymentScanner
 com.docarchitect.core.scanner.impl.ruby.RubyServiceScanner
+com.docarchitect.core.scanner.impl.javascript.NestApiScanner
+com.docarchitect.core.scanner.impl.javascript.NextApiScanner
+com.docarchitect.core.scanner.impl.javascript.PrismaSchemaScanner
+com.docarchitect.core.scanner.impl.javascript.TypeScriptEntityScanner
+com.docarchitect.core.scanner.impl.ruby.RailsSchemaScanner
+com.docarchitect.core.scanner.impl.rust.CargoDependencyScanner
+com.docarchitect.core.scanner.impl.rust.RustServiceScanner
+com.docarchitect.core.scanner.impl.rust.RustApiScanner
+com.docarchitect.core.scanner.impl.rust.DieselSchemaScanner
+com.docarchitect.core.scanner.impl.elixir.MixDependencyScanner
+com.docarchitect.core.scanner.impl.elixir.ElixirServiceScanner
+com.docarchitect.core.scanner.impl.elixir.PhoenixApiScanner
+com.docarchitect.core.scanner.impl.elixir.EctoSchemaScanner

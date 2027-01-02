@@ -56,9 +56,19 @@ public final class DeploymentBuilder {
     private static final Pattern GATEWAY_LIBRARY = Pattern.compile("cloud-(starter-)?gateway|zuul|ocelot|yarp\\.reverseproxy");
     /** Jobs that run once before the service with the same code starts. */
     private static final Pattern JOB = Pattern.compile("migrat|init|seed|setup|prestart|fixture|e2e|playwright|tests?$");
+    /** A database with the project's own image, such as "orders-db". */
+    private static final Pattern DATABASE_NAME = Pattern.compile("(^|-)(db|database)$");
     private static final Pattern PUBLIC_HOST = Pattern.compile("[a-zA-Z][\\w-]*(\\.[\\w-]+)*");
     private static final Pattern KUBERNETES_FILE = Pattern.compile("^apiVersion:", Pattern.MULTILINE);
+    private static final String SOURCE_EXTENSIONS = "js,jsx,mjs,ts,tsx,py,go,java,kt,cs,php,rb,rs,ex,exs,scala,cpp,lua";
+    private static final Pattern URL_HOST = Pattern.compile("\\b\\w+://([a-zA-Z][\\w-]*)(?=[:/%\"'`${?\\s]|$)");
+    /** Addresses without a scheme, such as "tcp(catalogue-db:3306)" and "payment:50051". */
+    private static final Pattern HOST_AND_PORT = Pattern.compile(
+        "[\"'`(@=]([a-zA-Z][\\w-]*):\\d{2,5}\\b|\\bHost(?:[nN]ame)?\\(\"([a-zA-Z][\\w-]*)\"\\)");
+    private static final Pattern COMMENT_LINE = Pattern.compile("^\\s*#.*$", Pattern.MULTILINE);
+    private static final Pattern COMMENT = Pattern.compile("\\s*(//|#|\\*|/\\*)");
     private static final int MIN_NAME_LENGTH = 3;
+    private static final int MIN_PROCESSES = 3;
 
     /** A container while it is being put together. */
     private static final class Node {
@@ -68,6 +78,8 @@ public final class DeploymentBuilder {
         private String technology;
         private Path directory;
         private String source;
+        private String image;
+        private String description;
         private boolean hasUserInterface;
         private boolean isEntryPoint;
         /** Whether a deployment file makes it reachable from outside. */
@@ -157,10 +169,12 @@ public final class DeploymentBuilder {
             facts.stream().flatMap(fact -> fact.evidence().stream()).toList(), directories);
         builder.addDeclared(facts, units);
         builder.mergePlatforms();
+        builder.mergeProcesses();
         builder.addUndeclared(units, projectName);
         builder.assignComponents();
         builder.addDeclaredLinks(facts);
         builder.addConfiguredLinks();
+        builder.addLinksInCode();
         builder.addCalls();
         builder.addResources(facts);
         builder.addMessages();
@@ -205,14 +219,16 @@ public final class DeploymentBuilder {
                     use(node, unit.get());
                 } else {
                     String description = image == null ? first.name() : image;
-                    if (Technology.isTool(description) || image == null && directory.isEmpty()) {
+                    if (Technology.isTool(description) || Technology.isTool(first.name()) || image == null && directory.isEmpty()) {
                         return;
                     }
                     Technology technology = Technology.ofImage(description).filter(known -> image != null || isProduct(first.name()))
-                        .orElse(new Technology(image == null ? "Docker" : Technology.imageName(image), ComponentType.SERVICE));
+                        .orElse(new Technology(image == null ? "Docker" : Technology.imageName(image),
+                            DATABASE_NAME.matcher(key(first.name())).find() ? ComponentType.DATABASE : ComponentType.SERVICE));
                     node = new Node(first.name(), technology.type(), technology.name());
                 }
             }
+            node.image = image;
             node.source = first.metadata().get(Deployment.SOURCE);
             same.stream().map(container -> container.metadata().get(DeploymentFacts.PORTS)).filter(ports -> ports != null)
                 .flatMap(ports -> Stream.of(ports.split(","))).map(Integer::valueOf).forEach(node.ports::add);
@@ -244,6 +260,25 @@ public final class DeploymentBuilder {
                     nodes.remove(node.id);
                 });
         }
+    }
+
+    /** Combines containers with the same image, which are one application that runs as several processes. */
+    private void mergeProcesses() {
+        nodes.values().stream().filter(node -> node.type == ComponentType.SERVICE && !node.hasCode() && node.image != null)
+            .collect(Collectors.groupingBy(node -> node.image, TreeMap::new, Collectors.toList()))
+            .values().stream().filter(same -> same.size() >= MIN_PROCESSES).forEach(same -> {
+                Node main = same.stream().min(Comparator.comparing((Node node) -> node.name.length())
+                    .thenComparing(node -> node.name)).orElseThrow();
+                main.description = same.size() + " containers with the same image: "
+                    + same.stream().map(node -> node.name).sorted().collect(Collectors.joining(", "));
+                same.stream().filter(node -> node != main).forEach(node -> {
+                    aliases.put(node.id, main);
+                    main.hosts.addAll(node.hosts);
+                    main.ports.addAll(node.ports);
+                    main.isPublic |= node.isPublic;
+                    nodes.remove(node.id);
+                });
+            });
     }
 
     private boolean isOnlyStore(Node node) {
@@ -424,7 +459,7 @@ public final class DeploymentBuilder {
             } else {
                 sources = nodesByDirectory.getOrDefault(directories.directoryOf(file), List.of());
             }
-            String content = sources.isEmpty() ? "" : read(file);
+            String content = sources.isEmpty() ? "" : COMMENT_LINE.matcher(read(file)).replaceAll("");
             // Deployment files have their own scanners
             if (!sources.isEmpty() && !KUBERNETES_FILE.matcher(content).find()) {
                 Set<Integer> localPorts = HostReferences.localPorts(content);
@@ -434,6 +469,28 @@ public final class DeploymentBuilder {
                         STORES.contains(target.type) ? RelationshipType.USES : RelationshipType.CALLS, null,
                         STORES.contains(target.type) ? null : "HTTP")));
             }
+        });
+    }
+
+    /** Finds URLs with the name of another container in code of any language, such as "http://catalogue/tags". */
+    private void addLinksInCode() {
+        Map<String, Node> nodesByHost = new HashMap<>();
+        nodes.values().forEach(node -> node.hosts.forEach(host -> nodesByHost.putIfAbsent(host.toLowerCase(Locale.ROOT), node)));
+        Map<Path, List<Node>> nodesByDirectory = codeNodes().collect(Collectors.groupingBy(node -> node.directory));
+        context.findFiles("**/*.{" + SOURCE_EXTENSIONS + "}").forEach(file -> {
+            List<Node> sources = nodesByDirectory.getOrDefault(directories.directoryOf(file), List.of());
+            if (sources.isEmpty()) {
+                return;
+            }
+            read(file).lines().filter(line -> !COMMENT.matcher(line).lookingAt()).forEach(line ->
+                Stream.concat(URL_HOST.matcher(line).results(), HOST_AND_PORT.matcher(line).results())
+                    .map(url -> url.group(url.groupCount()) != null ? url.group(url.groupCount()) : url.group(1))
+                    .map(host -> nodesByHost.get(host.toLowerCase(Locale.ROOT)))
+                    .filter(target -> target != null).forEach(target -> {
+                        boolean isStore = STORES.contains(target.type);
+                        sources.forEach(source -> link(source, target, isStore ? RelationshipType.USES : RelationshipType.CALLS,
+                            null, isStore ? null : "HTTP"));
+                    }));
         });
     }
 
@@ -696,8 +753,11 @@ public final class DeploymentBuilder {
         if (node.isEntryPoint) {
             metadata.put(Deployment.ENTRY_POINT, "true");
         }
+        if (node.directory != null) {
+            directories.repositoryOf(node.directory).ifPresent(name -> metadata.put(Deployment.REPOSITORY, name));
+        }
         String directory = node.directory == null ? null : root.relativize(node.directory).toString().replace('\\', '/');
-        return new Component(node.id, node.name, node.type, null, node.technology,
+        return new Component(node.id, node.name, node.type, node.description, node.technology,
             directory != null && directory.isEmpty() ? "." : directory, metadata);
     }
 

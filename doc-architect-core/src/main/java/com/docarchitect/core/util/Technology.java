@@ -23,7 +23,7 @@ public record Technology(String name, ComponentType type) {
         "exporter|pgadmin|pgweb|adminer|phpmyadmin|mongo-express|redis-?commander|redis-?insight|kafka-?ui|kafdrop|akhq"
             + "|kafka-?manager|cmak|schema-registry|control-center|zookeeper|prometheus|grafana|loki|promtail|jaeger|zipkin"
             + "|otel|opentelemetry|kibana|logstash|filebeat|fluentd|fluent-bit|mailhog|mailpit|maildev|mailcatcher|inbucket"
-            + "|portainer|watchtower|cadvisor|alertmanager|busybox|dockerize|wait-?for|selenium|playwright|tempo$|dejavu|swagger");
+            + "|portainer|watchtower|cadvisor|alertmanager|busybox|dockerize|wait-?for|selenium|playwright|tempo$|dejavu|swagger|heapster|kube-state-metrics");
 
     private static final List<Rule> IMAGES = List.of(
         image("postgres|postgis|pgvector|timescale", "PostgreSQL", ComponentType.DATABASE),
@@ -66,7 +66,7 @@ public record Technology(String name, ComponentType type) {
 
     /** Patterns for "group/artifact". An artifact without a group starts after the last slash. */
     private static final List<Rule> LIBRARIES = List.of(
-        image("org\\.postgresql/|r2dbc-postgresql|npgsql|/(pg|postgres|psycopg.*|asyncpg)$|lib/pq|/pgx|jackc/",
+        image("org\\.postgresql/|r2dbc-postgresql|npgsql|/(pg|postgres|psycopg.*|asyncpg|tokio-postgres|postgrex)$|lib/pq|/pgx|jackc/",
             "PostgreSQL", ComponentType.DATABASE),
         image("mariadb", "MariaDB", ComponentType.DATABASE),
         image("mysql|pomelo\\.entityframework", "MySQL", ComponentType.DATABASE),
@@ -76,6 +76,7 @@ public record Technology(String name, ComponentType type) {
         image("^com\\.h2database/|/h2$", "H2", ComponentType.DATABASE),
         image("hsqldb", "HSQLDB", ComponentType.DATABASE),
         image("mongo|/(motor|beanie)$", "MongoDB", ComponentType.DATABASE),
+        image("clickhouse|/(ecto_ch|ch)$", "ClickHouse", ComponentType.DATABASE),
         image("cassandra", "Cassandra", ComponentType.DATABASE),
         image("neo4j", "Neo4j", ComponentType.DATABASE),
         image("elasticsearch|/elastic\\.clients", "Elasticsearch", ComponentType.DATABASE),
@@ -83,7 +84,7 @@ public record Technology(String name, ComponentType type) {
         image("minio", "MinIO", ComponentType.DATABASE),
         image("redis|/(jedis|lettuce-core|hiredis|valkey.*)$", "Redis", ComponentType.CACHE),
         image("memcache", "Memcached", ComponentType.CACHE),
-        image("rabbit|/(amqplib|pika|aio-pika|bunny|spring-boot-starter-amqp|amqp091-go)$", "RabbitMQ", ComponentType.MESSAGE_BROKER),
+        image("rabbit|/(amqplib|pika|aio-pika|bunny|spring-boot-starter-amqp|amqp091-go|lapin|amqp)$", "RabbitMQ", ComponentType.MESSAGE_BROKER),
         image("kafka|/(sarama|faust.*)$", "Kafka", ComponentType.MESSAGE_BROKER),
         image("activemq|artemis", "ActiveMQ", ComponentType.MESSAGE_BROKER),
         image("nats-io/|/(nats|nats-py|nats\\.net)$", "NATS", ComponentType.MESSAGE_BROKER),

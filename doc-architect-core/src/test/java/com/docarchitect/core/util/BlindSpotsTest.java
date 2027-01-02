@@ -23,15 +23,15 @@ class BlindSpotsTest extends ScannerTestBase {
 
     @Test
     void find_withUnknownLanguageAndFrameworks_namesThem() throws IOException {
-        createFile("src/a.rs", "fn a() {}");
-        createFile("src/b.rs", "fn b() {}");
-        createFile("src/c.rs", "fn c() {}");
-        createFile("web/users.controller.ts", "import { Controller } from '@nestjs/common';\n@Controller('users')\nclass A {}");
+        createFile("src/a.swift", "func a() {}");
+        createFile("src/b.swift", "func b() {}");
+        createFile("src/c.swift", "func c() {}");
+        createFile("web/app.ts", "import Fastify from 'fastify';");
         createFile("infra/main.tf", "resource \"aws_s3_bucket\" \"b\" {}");
 
         assertThat(messages(Map.of())).containsExactly(
-            "3 Rust files are not in the result. There is no scanner for Rust.",
-            "NestJS (1 file): endpoints are not in the result, because there is no scanner for it.",
+            "3 Swift files are not in the result. There is no scanner for Swift.",
+            "Fastify (1 file): endpoints are not in the result, because there is no scanner for it.",
             "Terraform (1 file): resources are not in the result, because there is no scanner for it.");
     }
 

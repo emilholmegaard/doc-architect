@@ -19,6 +19,8 @@ public record Deployment(List<Component> containers, List<Relationship> relation
     public static final String SOURCE = "source";
     /** Metadata key for containers that people use directly, with the value "true". */
     public static final String ENTRY_POINT = "entryPoint";
+    /** Metadata key for the name of the repository with the code, in a project with several repositories. */
+    public static final String REPOSITORY = "repositoryName";
 
     /**
      * Compact constructor with defaults.

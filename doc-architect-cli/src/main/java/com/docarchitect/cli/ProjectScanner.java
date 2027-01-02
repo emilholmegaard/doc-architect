@@ -15,9 +15,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Runs the scanners on a project and combines their results into one architecture model.
@@ -28,8 +31,13 @@ final class ProjectScanner {
 
     private static final Logger log = LoggerFactory.getLogger(ProjectScanner.class);
 
+    private static final String GIT_DIRECTORY = ".git";
+    private static final int MAX_CHECKOUT_DEPTH = 2;
+
     private final Path projectPath;
     private final PrintStream progress;
+    /** Files of the project, so that it is only searched once. */
+    private final Map<String, List<Path>> fileLists = new HashMap<>();
     private final List<String> failures = new ArrayList<>();
 
     /**
@@ -321,7 +329,7 @@ final class ProjectScanner {
             settings.put(ScanContext.SETTING_INCLUDE_TEST_CODE,
                 String.valueOf(Boolean.TRUE.equals(scannerConfig.includeTestCode())));
         }
-        return new ScanContext(projectPath, sourcePaths(config), configuration, settings, previousResults);
+        return new ScanContext(projectPath, sourcePaths(config), configuration, settings, previousResults, fileLists);
     }
 
     /**
@@ -352,7 +360,29 @@ final class ProjectScanner {
         return config.project() != null && config.project().version() != null ? config.project().version() : "1.0.0";
     }
 
+    /** Finds the repositories in a directory that isn't a repository itself, such as one with a checkout of each service. */
+    private Map<Path, String> checkouts() {
+        if (Files.exists(projectPath.resolve(GIT_DIRECTORY))) {
+            return Map.of();
+        }
+        try (Stream<Path> paths = Files.find(projectPath, MAX_CHECKOUT_DEPTH + 1,
+                (path, attributes) -> path.endsWith(GIT_DIRECTORY))) {
+            return paths.map(Path::getParent).collect(Collectors.toMap(path -> path,
+                path -> projectPath.relativize(path).toString().replace('\\', '/'), (first, second) -> first, TreeMap::new));
+        } catch (IOException | UncheckedIOException e) {
+            log.debug("Could not look for repositories: {}", e.getMessage());
+            return Map.of();
+        }
+    }
+
+    private static boolean hasOwnRepositories(ProjectConfig config) {
+        return config.repositories() != null && !config.repositories().equals(ProjectConfig.defaults().repositories());
+    }
+
     private List<String> repositoryNames(ProjectConfig config) {
+        if (!hasOwnRepositories(config) && !checkouts().isEmpty()) {
+            return List.copyOf(checkouts().values());
+        }
         return config.repositories() == null ? List.of() : config.repositories().stream()
             .map(repository -> repository.name() != null ? repository.name() : repository.path())
             .filter(Objects::nonNull)
@@ -360,10 +390,14 @@ final class ProjectScanner {
     }
 
     private Map<Path, String> repositoryNamesByPath(ProjectConfig config) {
-        if (config.repositories() == null) {
-            return Map.of(projectPath, projectName(config));
-        }
         Map<Path, String> names = new HashMap<>();
+        if (!hasOwnRepositories(config)) {
+            names.putAll(checkouts());
+        }
+        if (config.repositories() == null) {
+            names.put(projectPath, projectName(config));
+            return names;
+        }
         config.repositories().forEach(repository -> {
             Path path = projectPath.resolve(repository.path() != null ? repository.path() : ".").normalize();
             names.putIfAbsent(path, repository.name() != null ? repository.name() : String.valueOf(path.getFileName()));

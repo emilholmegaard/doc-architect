@@ -109,6 +109,7 @@ class ScannerArchitectureTest {
                     "graphql..",
                     "org.apache.avro..",
                     "org.antlr..",
+                    "org.yaml.snakeyaml..",
                     "java..",
                     "org.slf4j.."
                 )
@@ -183,10 +184,12 @@ class ScannerArchitectureTest {
                 "..scanner.impl.go..",
                 "..scanner.impl.php..",
                 "..scanner.impl.ruby..",
+                "..scanner.impl.rust..",
+                "..scanner.impl.elixir..",
                 "..scanner.impl.schema..",
                 "..scanner.impl.deployment.."
             )
-            .because("scanner implementations should be organized by technology (java, python, dotnet, javascript, go, php, ruby, schema, deployment)");
+            .because("scanner implementations should be organized by technology (java, python, dotnet, javascript, go, php, ruby, rust, elixir, schema, deployment)");
 
         rule.check(scannerClasses);
     }
