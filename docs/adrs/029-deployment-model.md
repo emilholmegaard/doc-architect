@@ -35,7 +35,7 @@ technology can't see this.
 
 - The model has a `Deployment` with containers in the sense of C4, and the relationships between them. It is part of `model.json`.
 - Each technology has a small scanner that only reports `DeploymentFacts`: this file shows a service, a server, a page or a
-  Dockerfile. `AbstractServiceScanner` has the shared part. Scanners for Docker Compose and .NET Aspire report declared
+  Dockerfile. `AbstractServiceScanner` has the shared part. Scanners for Docker Compose, Kubernetes and .NET Aspire report declared
   containers in the same form.
 - `DeploymentBuilder` combines the facts of all scanners, and has no rules for a single language. It connects
   containers by names that are the same everywhere: hosts and ports in configuration, targets of HTTP clients, topics, and
@@ -61,4 +61,6 @@ technology can't see this.
 - Python and Ruby projects have one component for each directory with dependencies, like the other technologies. The first
   comparison with an older saved model reports these components and their libraries as changes.
 - Connections that aren't in the code or configuration, such as addresses from a service registry at run time, are missing.
-- Kubernetes manifests aren't read yet. A scanner that reports `DeploymentFacts` can add them.
+- Names can differ between platforms, such as Docker Compose and Kubernetes. The builder merges two containers if they have the same
+  code, or if each platform has only one database or broker of that product.
+- Helm templates aren't read, because that needs Helm and the values of an environment.

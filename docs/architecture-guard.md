@@ -71,5 +71,5 @@ looks like a change. In Docker, the project itself is named after the mounted di
   injection container or reflection connects at runtime isn't found. See [ADR-021](adrs/021-package-level-dependencies.md).
 - Build files are read as text and not executed, so dependencies that a build script calculates are missing.
 - Service calls are found in Java code, from Feign and Micronaut clients, `RestTemplate` and `WebClient`. For all technologies, they
-  are found in Docker Compose files, .NET Aspire hosts and configuration files. See [ADR-029](adrs/029-deployment-model.md).
+  are found in Docker Compose files, Kubernetes manifests, .NET Aspire hosts and configuration files. See [ADR-029](adrs/029-deployment-model.md).
 - The configuration is part of the scan. If somebody excludes a scanner, its findings are reported as removed.

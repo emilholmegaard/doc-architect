@@ -141,6 +141,7 @@ public final class ScannerGroups {
         // What runs in production or development (cross-language)
         Map.entry("deployment", List.of(
             "docker",
+            "kubernetes",
             "dotnet-aspire"
         ))
     );

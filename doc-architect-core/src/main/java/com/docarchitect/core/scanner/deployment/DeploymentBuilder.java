@@ -57,6 +57,7 @@ public final class DeploymentBuilder {
     /** Jobs that run once before the service with the same code starts. */
     private static final Pattern JOB = Pattern.compile("migrat|init|seed|setup|prestart|fixture|e2e|playwright|tests?$");
     private static final Pattern PUBLIC_HOST = Pattern.compile("[a-zA-Z][\\w-]*(\\.[\\w-]+)*");
+    private static final Pattern KUBERNETES_FILE = Pattern.compile("^apiVersion:", Pattern.MULTILINE);
     private static final int MIN_NAME_LENGTH = 3;
 
     /** A container while it is being put together. */
@@ -69,20 +70,31 @@ public final class DeploymentBuilder {
         private String source;
         private boolean hasUserInterface;
         private boolean isEntryPoint;
+        /** Whether a deployment file makes it reachable from outside. */
+        private boolean isPublic;
+        /** Number of the scanner that declared it, or -1. */
+        private int platform = -1;
         /** Components with the code of this container, including libraries from the same project. */
         private final Set<String> components = new HashSet<>();
         /** Ports on a developer's computer. */
         private final Set<Integer> ports = new HashSet<>();
+        /** Names that other containers use. */
+        private final Set<String> hosts = new TreeSet<>();
 
         private Node(String name, ComponentType type, String technology) {
             this.id = key(name);
             this.name = name;
             this.type = type;
             this.technology = technology;
+            this.hosts.add(name);
         }
 
         private boolean hasCode() {
             return directory != null;
+        }
+
+        private boolean isMentioned(String content) {
+            return hosts.stream().anyMatch(host -> HostReferences.mentions(content, host));
         }
     }
 
@@ -101,6 +113,8 @@ public final class DeploymentBuilder {
     private final List<ApiEndpoint> endpoints;
     private final Map<String, Node> nodes = new LinkedHashMap<>();
     private final Map<Link, Detail> links = new LinkedHashMap<>();
+    /** Containers by other names, because deployment files for different platforms can use different ones. */
+    private final Map<String, Node> aliases = new HashMap<>();
 
     private DeploymentBuilder(
         ScanContext context, ServiceDirectories directories, List<Component> components, List<Relationship> relationships,
@@ -142,6 +156,7 @@ public final class DeploymentBuilder {
         Collection<RunnableCode> units = RunnableCode.group(
             facts.stream().flatMap(fact -> fact.evidence().stream()).toList(), directories);
         builder.addDeclared(facts, units);
+        builder.mergePlatforms();
         builder.addUndeclared(units, projectName);
         builder.assignComponents();
         builder.addDeclaredLinks(facts);
@@ -158,8 +173,13 @@ public final class DeploymentBuilder {
     private void addDeclared(List<DeploymentFacts> facts, Collection<RunnableCode> units) {
         // The same service can be in several files, such as an override for development
         Map<String, List<Component>> byName = new LinkedHashMap<>();
-        facts.forEach(deployment -> deployment.containers()
-            .forEach(container -> byName.computeIfAbsent(key(container.name()), key -> new ArrayList<>()).add(container)));
+        Map<String, Integer> platforms = new HashMap<>();
+        for (int i = 0; i < facts.size(); i++) {
+            for (Component container : facts.get(i).containers()) {
+                byName.computeIfAbsent(key(container.name()), key -> new ArrayList<>()).add(container);
+                platforms.putIfAbsent(key(container.name()), i);
+            }
+        }
         byName.values().forEach(same -> {
             Component first = same.getFirst();
             String image = same.stream().map(Component::technology).filter(text -> text != null).findFirst().orElse(null);
@@ -194,8 +214,43 @@ public final class DeploymentBuilder {
             node.source = first.metadata().get(Deployment.SOURCE);
             same.stream().map(container -> container.metadata().get(DeploymentFacts.PORTS)).filter(ports -> ports != null)
                 .flatMap(ports -> Stream.of(ports.split(","))).map(Integer::valueOf).forEach(node.ports::add);
+            same.stream().map(container -> container.metadata().get(DeploymentFacts.HOSTS)).filter(hosts -> hosts != null)
+                .flatMap(hosts -> Stream.of(hosts.split(","))).forEach(node.hosts::add);
+            node.isPublic = !STORES.contains(node.type)
+                && same.stream().anyMatch(container -> container.metadata().containsKey(Deployment.ENTRY_POINT));
+            node.platform = platforms.get(node.id);
             nodes.put(node.id, node);
         });
+    }
+
+    /** Finds containers that are in the files of two platforms with different names, such as Docker Compose and Kubernetes. */
+    private void mergePlatforms() {
+        List<Node> declared = List.copyOf(nodes.values());
+        Set<Node> merged = new HashSet<>();
+        for (Node node : declared) {
+            declared.stream().filter(other -> other.platform < node.platform && !merged.contains(other))
+                // One platform can run the same code twice, for example as a worker
+                .filter(other -> aliases.values().stream().noneMatch(taken -> taken == other))
+                .filter(other -> node.hasCode() ? node.directory.equals(other.directory) : isOnlyStore(node) && isOnlyStore(other)
+                    && node.technology.equals(other.technology))
+                .findFirst().ifPresent(other -> {
+                    merged.add(node);
+                    aliases.put(node.id, other);
+                    other.hosts.addAll(node.hosts);
+                    other.ports.addAll(node.ports);
+                    other.isPublic |= node.isPublic;
+                    nodes.remove(node.id);
+                });
+        }
+    }
+
+    private boolean isOnlyStore(Node node) {
+        return STORES.contains(node.type) && node.technology != null && nodes.values().stream()
+            .filter(other -> other.platform == node.platform && node.technology.equals(other.technology)).count() == 1;
+    }
+
+    private Node named(String name) {
+        return nodes.getOrDefault(key(name), aliases.get(key(name)));
     }
 
     /** Databases are often built from a Dockerfile in a directory that also has code. */
@@ -225,7 +280,12 @@ public final class DeploymentBuilder {
                 List<String> names = List.of(key(unit.name), key(unit.directory.getFileName().toString()));
                 return names.contains(key(name)) || names.stream().anyMatch(unitName ->
                     unitName.length() > MIN_NAME_LENGTH && (imageKey.equals(unitName) || imageKey.endsWith("-" + unitName)));
-            }).findFirst();
+            }).findFirst().or(() -> {
+                // The image can also have the shorter name, such as "petclinic" for "spring-petclinic"
+                List<RunnableCode> longer = units.stream().filter(RunnableCode::canRun)
+                    .filter(unit -> imageKey.length() > MIN_NAME_LENGTH && key(unit.name).endsWith("-" + imageKey)).toList();
+                return longer.size() == 1 ? Optional.of(longer.getFirst()) : Optional.empty();
+            });
     }
 
     private void addUndeclared(Collection<RunnableCode> units, String projectName) {
@@ -321,8 +381,8 @@ public final class DeploymentBuilder {
             Map<String, String> names = deployment.containers().stream()
                 .collect(Collectors.toMap(Component::id, Component::name, (first, second) -> first));
             deployment.relationships().forEach(relationship -> {
-                Node source = nodes.get(key(names.getOrDefault(relationship.sourceId(), relationship.sourceId())));
-                Node target = nodes.get(key(names.getOrDefault(relationship.targetId(), relationship.targetId())));
+                Node source = named(names.getOrDefault(relationship.sourceId(), relationship.sourceId()));
+                Node target = named(names.getOrDefault(relationship.targetId(), relationship.targetId()));
                 if (source != null && target != null) {
                     boolean isStore = STORES.contains(target.type);
                     // "Starts after" only means "uses" for databases and the like
@@ -362,10 +422,11 @@ public final class DeploymentBuilder {
             } else {
                 sources = nodesByDirectory.getOrDefault(directories.directoryOf(file), List.of());
             }
-            if (!sources.isEmpty()) {
-                String content = read(file);
+            String content = sources.isEmpty() ? "" : read(file);
+            // Deployment files have their own scanners
+            if (!sources.isEmpty() && !KUBERNETES_FILE.matcher(content).find()) {
                 Set<Integer> localPorts = HostReferences.localPorts(content);
-                nodes.values().stream().filter(target -> HostReferences.mentions(content, target.name)
+                nodes.values().stream().filter(target -> target.isMentioned(content)
                         || target.ports.stream().anyMatch(port -> localPorts.contains(port) && isUnique(port))).toList()
                     .forEach(target -> sources.forEach(source -> link(source, target,
                         STORES.contains(target.type) ? RelationshipType.USES : RelationshipType.CALLS, null,
@@ -384,7 +445,9 @@ public final class DeploymentBuilder {
             nodesByName.putIfAbsent(key(directories.nameOf(node.directory)), node);
             nodesByName.putIfAbsent(key(node.directory.getFileName().toString()), node);
         });
-        nodes.forEach(nodesByName::put);
+        nodes.values().forEach(node -> node.hosts.forEach(host -> nodesByName.putIfAbsent(key(host), node)));
+        nodesByName.putAll(aliases);
+        nodesByName.putAll(nodes);
         for (Relationship call : relationships) {
             if (call.type() != RelationshipType.CALLS) {
                 continue;
@@ -540,8 +603,8 @@ public final class DeploymentBuilder {
         Set<String> called = links.keySet().stream().filter(link -> link.type() == RelationshipType.CALLS)
             .map(Link::target).collect(Collectors.toSet());
         List<Node> uncalled = nodes.values().stream().filter(node -> !called.contains(node.id)).toList();
-        List<Node> entryPoints = uncalled.stream()
-            .filter(node -> node.hasUserInterface || node.type == ComponentType.API_GATEWAY).toList();
+        List<Node> entryPoints = nodes.values().stream().filter(node -> node.isPublic || !called.contains(node.id)
+            && (node.hasUserInterface || node.type == ComponentType.API_GATEWAY)).toList();
         if (entryPoints.isEmpty()) {
             Set<String> apis = endpoints.stream().map(ApiEndpoint::componentId).distinct()
                 .flatMap(id -> containersOf(id).stream()).map(node -> node.id).collect(Collectors.toSet());
