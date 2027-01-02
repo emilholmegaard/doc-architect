@@ -102,6 +102,22 @@ class LaravelDeploymentScannerTest extends ScannerTestBase {
     }
 
     @Test
+    void scan_withReturnPages_leavesOutTheOwnDomain() throws IOException {
+        config("login", "'redirect_uri' => 'https://login.shop.dk/callback',");
+        createFile("shop/app/Signature.php", """
+            <?php
+            // failUrl: 'https://signing.com/old'
+            $signing->start(failUrl: "https://app.shop-one.dk/failed/$id", 'successUrl' => 'https://app.shop-two.dk/ok');
+            """);
+        createFile("shop/app/Report.php", """
+            <?php
+            Http::get('https://api.signing.com'); $links = ['https://shop-one.dk/a', 'https://shop-two.dk/b', 'https://www.shop.dk/c'];
+            """);
+
+        assertThat(resources(scan())).containsExactly("EXTERNAL signing.com null");
+    }
+
+    @Test
     void scan_withHorizonScheduleAndReverb_findsProcesses() throws IOException {
         config("horizon", "'use' => 'default',");
         config("reverb", "'default' => 'reverb',");

@@ -59,6 +59,13 @@ public class LaravelDeploymentScanner extends AbstractRegexScanner {
     private static final Pattern ADDRESS_KEY = Pattern.compile("(^|.*_)(url|uri|endpoint|wsdl|host|base)(_\\d+)?");
     /** Addresses of the application itself, which others call. */
     private static final Pattern OWN_ADDRESS = Pattern.compile("redirect|callback|notification|return|success|cancel");
+    /**
+     * Pages that other systems send users back to, as an argument or array entry such as {@code failUrl: "https://..."}. They
+     * belong to the application.
+     */
+    private static final Pattern RETURN_PAGE = Pattern.compile(
+        "\\b\\w*(?:success|fail|failure|error|cancel|return|callback|redirect)_?ur[li]['\"]?\\s*(?:=>|:(?!:))\\s*['\"]https?://([\\w.-]+)",
+        Pattern.CASE_INSENSITIVE);
     /** Files for Laravel's own parts and for packages without external systems. */
     private static final Set<String> FRAMEWORK_FILES = Set.of("app", "auth", "broadcasting", "cache", "cors", "database",
         "filesystems", "horizon", "logging", "mail", "octane", "passport", "pulse", "queue", "reverb", "sanctum", "sentry",
@@ -72,6 +79,8 @@ public class LaravelDeploymentScanner extends AbstractRegexScanner {
         private final Map<String, String> example = new HashMap<>();
         private final Set<String> usedNames = new HashSet<>();
         private final Set<String> hosts = new LinkedHashSet<>();
+        /** Hosts of the application itself. */
+        private final Set<String> ownHosts = new LinkedHashSet<>();
         private boolean hasJobs;
         private boolean hasSchedule;
 
@@ -172,6 +181,9 @@ public class LaravelDeploymentScanner extends AbstractRegexScanner {
     }
 
     private static void readCode(Application application, String path, String content) {
+        if (RETURN_PAGE.matcher(content).find()) {
+            RETURN_PAGE.matcher(PhpArray.withoutComments(content)).results().forEach(url -> application.ownHosts.add(url.group(1)));
+        }
         if (path.matches("config/[^/]+\\.php")) {
             application.configuration.put(path.substring("config/".length(), path.length() - ".php".length()), PhpArray.parse(content));
             return;
@@ -310,12 +322,12 @@ public class LaravelDeploymentScanner extends AbstractRegexScanner {
             .map(name -> new Resource(application.directory, name, ComponentType.EXTERNAL, null)).toList();
     }
 
-    /** Returns the domains of the application: its address, and the address it sends mail from. */
+    /** Returns the domains of the application: its address, the address it sends mail from, and pages for returning users. */
     private static List<String> ownDomains(Application application) {
         String url = application.setting("APP_URL", application.file("app"), "url");
         String sender = application.setting("MAIL_FROM_ADDRESS", application.file("mail").array("from"), "address");
-        return Stream.of(url, sender.substring(sender.indexOf('@') + 1)).map(LaravelDeploymentScanner::host)
-            .flatMap(Optional::stream).map(ExternalSystems::domain).toList();
+        return Stream.concat(application.ownHosts.stream(), Stream.of(url, sender.substring(sender.indexOf('@') + 1)))
+            .map(LaravelDeploymentScanner::host).flatMap(Optional::stream).map(ExternalSystems::domain).toList();
     }
 
     /** Collects the addresses in a part of the configuration, or its name if the environment has the address. */
