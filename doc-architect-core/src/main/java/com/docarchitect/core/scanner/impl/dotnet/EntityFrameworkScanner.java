@@ -120,6 +120,9 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
 
     /** The part of the code that configures an entity. */
     private static final Pattern CONFIGURED_ENTITY = Pattern.compile("(?:\\bIEntityTypeConfiguration|\\.Entity)<(?:\\w+\\.)*(\\w+)>");
+    /** A relation in that part: {@code HasOne<Payment>().WithMany()}, or {@code HasMany(buyer => buyer.Payments).WithOne()}. */
+    private static final Pattern CONFIGURED_RELATION = Pattern.compile(
+        "\\.Has(One|Many)(?:<(?:\\w+\\.)*(\\w+)>)?\\(\\s*(?:\\w+\\s*=>\\s*\\w+\\.(\\w+)|\"(\\w+)\")?\\s*\\)\\s*\\.With(One|Many)\\(");
     private static final Pattern TO_TABLE = Pattern.compile("\\.ToTable\\(\\s*\"([^\"]+)\"");
 
     /** Messages to other systems can share a base class with entities. */
@@ -212,10 +215,12 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         }
 
         List<Path> contextFiles = new ArrayList<>();
+        Map<String, List<Path>> contextsOfEntity = new HashMap<>();
+        Map<String, List<Path>> filesOfClass = new HashMap<>();
         // First pass: Find DbContext and collect entity names from DbSet properties
         for (Path csFile : csFiles) {
             try {
-                if (collectEntityNamesFromDbContext(csFile, entityNames, tableNames)) {
+                if (collectEntityNamesFromDbContext(csFile, entityNames, tableNames, contextsOfEntity)) {
                     contextFiles.add(csFile);
                 }
             } catch (Exception e) {
@@ -226,7 +231,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         // Other projects in the solution can have classes with the same name, such as for the API
         List<Path> contexts = contextFiles;
         csFiles = csFiles.stream().sorted(Comparator.comparingInt((Path file) ->
-            -contexts.stream().mapToInt(contextFile -> commonDirectories(contextFile, file)).max().orElse(0))).toList();
+            -contexts.stream().mapToInt(contextFile -> closeness(contextFile, file)).max().orElse(0))).toList();
 
         // Second pass: Find entities from OnModelCreating Fluent API
         for (Path csFile : csFiles) {
@@ -250,7 +255,10 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         for (Path csFile : csFiles) {
             try {
                 buildInheritanceMap(csFile, baseClassMap);
-                parseAstFile(csFile).forEach(type -> classesByName.putIfAbsent(type.name(), type));
+                parseAstFile(csFile).forEach(type -> {
+                    classesByName.putIfAbsent(type.name(), type);
+                    filesOfClass.computeIfAbsent(type.name(), name -> new ArrayList<>()).add(csFile);
+                });
             } catch (Exception e) {
                 log.warn("Failed to build inheritance map from file: {} - {}", csFile, e.getMessage());
             }
@@ -288,6 +296,10 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
 
             if (result.isSuccess()) {
                 for (EntityResult entityResult : result.getData()) {
+                    String name = entityResult.entity().componentId();
+                    if (!isClosest(csFile, contextsOfEntity.get(name), filesOfClass.getOrDefault(name, List.of()))) {
+                        continue; // A class with the same name in another application, such as a mobile app
+                    }
                     dataEntities.add(entityResult.entity());
                     relationships.addAll(entityResult.relationships());
                 }
@@ -296,7 +308,9 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
 
         for (Path csFile : csFiles) {
             try {
-                addMigratorKeys(readFileContent(csFile), entityNames, relationships);
+                String content = readFileContent(csFile);
+                addMigratorKeys(content, entityNames, relationships);
+                addConfiguredRelations(content, entityNames, filesOfClass, relationships);
             } catch (IOException e) {
                 log.warn("Failed to read file: {} - {}", csFile, e.getMessage());
             }
@@ -474,7 +488,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
      * Collects entity names from DbContext's DbSet properties.
      */
     private boolean collectEntityNamesFromDbContext(
-        Path file, Set<String> entityNames, Map<String, String> tableNames
+        Path file, Set<String> entityNames, Map<String, String> tableNames, Map<String, List<Path>> contextsOfEntity
     ) throws IOException {
         String content = SourceText.withoutComments(readFileContent(file));
 
@@ -486,6 +500,7 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
                 String entityType = dbSetMatcher.group(1);
                 hasEntities = true;
                 entityNames.add(entityType);
+                contextsOfEntity.computeIfAbsent(entityType, name -> new ArrayList<>()).add(file);
                 tableNames.putIfAbsent(entityType, dbSetMatcher.group(2));
                 log.debug("Found entity from DbContext: {}", entityType);
             }
@@ -493,12 +508,62 @@ public class EntityFrameworkScanner extends AbstractAstScanner<DotNetAst.CSharpC
         return hasEntities;
     }
 
-    private static int commonDirectories(Path one, Path other) {
-        int count = 0;
-        while (count < Math.min(one.getNameCount(), other.getNameCount()) && one.getName(count).equals(other.getName(count))) {
-            count++;
+    /** Rates how near two files are: first by the folders they share, then by how alike the next folders are, as in Shop.Data and Shop.Domain. */
+    private static int closeness(Path one, Path other) {
+        int folders = 0;
+        int last = Math.min(one.getNameCount(), other.getNameCount()) - 1;
+        while (folders < last && one.getName(folders).equals(other.getName(folders))) {
+            folders++;
         }
-        return count;
+        String first = folders < last ? one.getName(folders).toString() : "";
+        String second = folders < last ? other.getName(folders).toString() : "";
+        int letters = 0;
+        while (letters < Math.min(first.length(), second.length()) && first.charAt(letters) == second.charAt(letters)) {
+            letters++;
+        }
+        return folders * 1000 + Math.min(letters, 999);
+    }
+
+    /** Checks whether a file is the nearest one with that class for a context that has the entity. */
+    private static boolean isClosest(Path file, List<Path> contexts, List<Path> candidates) {
+        return contexts == null || candidates.size() < 2 || contexts.stream().anyMatch(context ->
+            closeness(context, file) >= candidates.stream().mapToInt(candidate -> closeness(context, candidate)).max().orElse(0));
+    }
+
+    /** Adds relations that are only in the configuration: {@code builder.HasOne<Payment>().WithMany()}. */
+    private void addConfiguredRelations(
+        String content, Set<String> entityNames, Map<String, List<Path>> filesOfClass, List<Relationship> relationships
+    ) throws IOException {
+        if (!content.contains(".Has")) {
+            return;
+        }
+        String code = SourceText.withoutComments(content);
+        List<MatchResult> entities = CONFIGURED_ENTITY.matcher(code).results().toList();
+        for (int i = 0; i < entities.size(); i++) {
+            String entity = entities.get(i).group(1);
+            int end = i + 1 < entities.size() ? entities.get(i + 1).start() : code.length();
+            Matcher relation = CONFIGURED_RELATION.matcher(code).region(entities.get(i).end(), end);
+            while (relation.find()) {
+                String property = relation.group(3) != null ? relation.group(3) : relation.group(4);
+                String target = relation.group(2) != null ? relation.group(2) : typeOf(property, filesOfClass.getOrDefault(entity, List.of()));
+                boolean isList = "Many".equals(relation.group(1));
+                boolean isJoinTable = isList && "Many".equals(relation.group(5));
+                if (target != null && !isJoinTable && entityNames.contains(entity) && entityNames.contains(target)) {
+                    relationships.add(new Relationship(isList ? target : entity, isList ? entity : target, RelationshipType.DEPENDS_ON,
+                        MANY_TO_ONE_DESCRIPTION, RELATIONSHIP_SOURCE));
+                }
+            }
+        }
+    }
+
+    /** Returns the entity that a property refers to. Read from the text, because such a property often can't be set, as in {@code Buyer Buyer { get; }}. */
+    private String typeOf(String property, List<Path> files) throws IOException {
+        if (property == null || files.isEmpty()) {
+            return null;
+        }
+        Matcher type = Pattern.compile("([\\w.]+)\\??>?\\??\\s+" + property + "\\s*(?:\\{|=>)")
+            .matcher(SourceText.withoutComments(readFileContent(files.getFirst())));
+        return type.find() ? type.group(1).replaceFirst("^.*\\.", "") : null;
     }
 
     private void collectTableNames(Path file, Map<String, String> tableNames) throws IOException {
