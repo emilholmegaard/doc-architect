@@ -43,6 +43,16 @@ Libraries are left out. The result is in `dependencies/package-dependencies.md`,
 Packages are named `module:package`, for example `backend:app/core`, where the module is the directory of the build file (in .NET, the project name).
 [ADR-021](adrs/021-package-level-dependencies.md) explains the choices.
 
+## What runs
+
+The [C4 diagrams](architecture-overview.md#c4-diagrams) show what runs when the system is deployed. Each technology has a scanner that finds its
+services and apps, and two more read Docker Compose files and .NET Aspire hosts. All of them report the same kind of facts.
+DocArchitect then connects the services, so a call from a .NET service to a Java service is found like any other.
+To support another technology, add a scanner that extends `AbstractServiceScanner`.
+[ADR-029](adrs/029-deployment-model.md) explains the choices.
+
+If you choose groups, include `deployment` to read Docker Compose files.
+
 ## Settings
 
 Put settings for one scanner under its ID in `scanners.config`.
@@ -63,6 +73,7 @@ Group: `java`
 |----|---------|----------|
 | `maven-dependencies` | Maven Dependency Scanner | 10 |
 | `gradle-dependencies` | Gradle Dependency Scanner | 10 |
+| `java-services` | Java Service Scanner | 80 |
 | `java-package-dependencies` | Java Package Dependency Scanner | 80 |
 | `java-api-schemas` | Java API Schema Scanner | 85 |
 | `spring-components` | Spring Component Scanner | 15 |
@@ -83,6 +94,7 @@ Group: `python`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `pip-poetry-dependencies` | Pip/Poetry Dependency Scanner | 10 |
+| `python-services` | Python Service Scanner | 80 |
 | `python-package-dependencies` | Python Package Dependency Scanner | 80 |
 | `python-api-schemas` | Python API Schema Scanner | 85 |
 | `django-apps` | Django App Scanner | 15 |
@@ -100,8 +112,10 @@ Group: `dotnet`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `nuget-dependencies` | NuGet Dependency Scanner | 15 |
+| `dotnet-services` | .NET Service Scanner | 80 |
 | `dotnet-namespace-dependencies` | .NET Namespace Dependency Scanner | 80 |
 | `dotnet-api-schemas` | .NET API Schema Scanner | 85 |
+| `dotnet-aspire` | .NET Aspire Scanner | 90 |
 | `dotnet-solution` | .NET Solution Scanner | 12 |
 | `aspnetcore-rest` | ASP.NET Core API Scanner | 50 |
 | `entity-framework` | Entity Framework Scanner | 60 |
@@ -117,6 +131,7 @@ Group: `go`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `go-modules` | Go Module Scanner | 10 |
+| `go-services` | Go Service Scanner | 80 |
 | `go-package-dependencies` | Go Package Dependency Scanner | 80 |
 | `go-http-router` | Go HTTP Router Scanner | 50 |
 | `go-struct` | Go Struct Scanner | 60 |
@@ -129,6 +144,7 @@ Group: `ruby`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `bundler-dependencies` | Bundler Dependency Scanner | 80 |
+| `ruby-services` | Ruby Service Scanner | 80 |
 | `rails-api` | Rails API Scanner | 50 |
 | `rails-route` | Rails Route Scanner | 50 |
 | `sidekiq-jobs` | Sidekiq Job Scanner | 50 |
@@ -140,6 +156,7 @@ Group: `php`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `composer-dependencies` | Composer Dependency Scanner | 10 |
+| `php-services` | PHP Service Scanner | 80 |
 | `php-internal-dependencies` | PHP Internal Dependency Scanner | 70 |
 | `laravel-api` | Laravel API Scanner | 50 |
 | `symfony-api` | Symfony API Scanner | 50 |
@@ -153,6 +170,7 @@ Group: `javascript`
 | ID | Scanner | Priority |
 |----|---------|----------|
 | `npm-dependencies` | npm Dependency Scanner | 10 |
+| `javascript-services` | JavaScript Service Scanner | 80 |
 | `javascript-package-dependencies` | JavaScript/TypeScript Package Dependency Scanner | 80 |
 | `express-api` | Express.js API Scanner | 50 |
 
@@ -183,3 +201,12 @@ Group: `schema`
 | `protobuf-schema` | Protobuf Schema Scanner | 60 |
 | `sql-migration` | SQL Migration Scanner | 60 |
 | `rest-event-flow` | REST Event Flow Scanner | 150 |
+
+### Deployment
+
+Group: `deployment`
+
+| ID | Scanner | Priority |
+|----|---------|----------|
+| `docker` | Docker Scanner | 90 |
+| `dotnet-aspire` | .NET Aspire Scanner | 90 |

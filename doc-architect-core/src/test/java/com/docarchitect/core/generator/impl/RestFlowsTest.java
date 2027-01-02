@@ -55,7 +55,8 @@ class RestFlowsTest {
     @Test
     void containerDiagram_showsExternalCallers() {
         assertThat(new MermaidGenerator().generate(MODEL, DiagramType.C4_CONTAINER, GeneratorConfig.defaults()).content())
-            .contains("System_Ext(external_Stripe_Webhook, \"Stripe Webhook\")");
+            .contains("external_Stripe_Webhook[\"<b>Stripe Webhook</b><br/>External system\"]:::external",
+                "external_Stripe_Webhook -->|HTTP| c_pay");
     }
 
     @Test

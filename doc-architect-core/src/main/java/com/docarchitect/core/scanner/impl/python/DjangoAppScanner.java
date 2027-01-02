@@ -74,6 +74,7 @@ public class DjangoAppScanner extends AbstractRegexScanner {
         "['\"]([^'\"]+)['\"]"
     );
 
+    private static final Pattern APP_NAME_PATTERN = Pattern.compile("[\\w.]+");
     private static final String DJANGO_PREFIX = "django.contrib.";
     private static final String TECHNOLOGY = "Django";
 
@@ -166,11 +167,14 @@ public class DjangoAppScanner extends AbstractRegexScanner {
             return;
         }
 
-        String appsBlock = appsMatcher.group(1);
+        String appsBlock = appsMatcher.group(1).replaceAll("#.*", ""); // Comments can have quotes
         Matcher appMatcher = APP_STRING_PATTERN.matcher(appsBlock);
 
         while (appMatcher.find()) {
             String appName = appMatcher.group(1);
+            if (!APP_NAME_PATTERN.matcher(appName).matches()) {
+                continue;
+            }
 
             // Skip if already processed
             if (processedApps.contains(appName)) {

@@ -5,6 +5,7 @@ import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.model.Component;
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Dependency;
+import com.docarchitect.core.model.Deployment;
 import com.docarchitect.core.model.MessageFlow;
 import com.docarchitect.core.model.Relationship;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -58,6 +59,8 @@ public final class ModelJson {
             sort(model.messageFlows(), MessageFlow::toString),
             sort(model.dataEntities(), entity -> entity.componentId() + ":" + entity.name()),
             sort(model.apiSchemas(), schema -> schema.sourceFile() + "#" + schema.name()),
+            new Deployment(sort(model.deployment().containers(), Component::id),
+                sort(model.deployment().relationships(), Relationship::toString)),
             null,
             null
         );

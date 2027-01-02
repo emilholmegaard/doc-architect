@@ -16,6 +16,7 @@ import java.util.Objects;
  * @param dataEntities discovered data entities
  * @param relationships discovered relationships
  * @param apiSchemas types that API endpoints receive and return
+ * @param deployment what runs on its own, and how deployment files connect it
  * @param warnings non-fatal issues encountered during scanning
  * @param errors fatal errors that prevented complete scanning
  * @param statistics parsing statistics (files scanned, success rates, errors)
@@ -30,6 +31,7 @@ public record ScanResult(
     List<DataEntity> dataEntities,
     List<Relationship> relationships,
     List<ApiSchema> apiSchemas,
+    DeploymentFacts deployment,
     List<String> warnings,
     List<String> errors,
     ScanStatistics statistics
@@ -56,6 +58,9 @@ public record ScanResult(
         }
         if (apiSchemas == null) {
             apiSchemas = List.of();
+        }
+        if (deployment == null) {
+            deployment = DeploymentFacts.empty();
         }
         if (relationships == null) {
             relationships = List.of();
@@ -92,7 +97,19 @@ public record ScanResult(
         List<Relationship> relationships, List<String> warnings, List<String> errors, ScanStatistics statistics
     ) {
         this(scannerId, success, components, dependencies, apiEndpoints, messageFlows, dataEntities, relationships,
-            List.of(), warnings, errors, statistics);
+            List.of(), null, warnings, errors, statistics);
+    }
+
+    /**
+     * Creates a result that only says what runs.
+     *
+     * @param scannerId scanner ID
+     * @param deployment what the scanner found
+     * @param warnings non-fatal issues
+     * @return successful result
+     */
+    public static ScanResult of(String scannerId, DeploymentFacts deployment, List<String> warnings) {
+        return new ScanResult(scannerId, true, null, null, null, null, null, null, null, deployment, warnings, null, null);
     }
 
     /**
@@ -152,6 +169,7 @@ public record ScanResult(
             || !messageFlows.isEmpty()
             || !dataEntities.isEmpty()
             || !relationships.isEmpty()
-            || !apiSchemas.isEmpty();
+            || !apiSchemas.isEmpty()
+            || !deployment.isEmpty();
     }
 }

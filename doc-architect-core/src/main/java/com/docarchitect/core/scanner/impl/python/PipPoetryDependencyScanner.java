@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -55,10 +56,11 @@ public class PipPoetryDependencyScanner extends AbstractJacksonScanner {
      * - Simple packages: django==4.2.0
      * - Packages with extras: django[bcrypt]~=5.2.8, psycopg[binary]>=3.2.9
      * - Packages with multiple extras: celery[redis, sqs]>=4.4.5 (allows spaces in extras)
+     * - Packages without a version: flask
      * - Complex version specs: Adyen>=4.0.0,<5 (captures full version part)
      */
     private static final Pattern REQUIREMENTS_PATTERN = Pattern.compile(
-        "^([a-zA-Z0-9_-]+(?:\\[[a-zA-Z0-9_,\\s-]+\\])?)\\s*([=<>~!]+)\\s*(.+)$"
+        "^([a-zA-Z0-9][a-zA-Z0-9._-]*(?:\\[[a-zA-Z0-9_,\\s-]+\\])?)\\s*(?:([=<>~!]+)\\s*(.+)|[;#@].*)?$"
     );
 
     /**
@@ -180,56 +182,12 @@ public class PipPoetryDependencyScanner extends AbstractJacksonScanner {
         log.info("Scanning Python dependencies in: {}", context.rootPath());
 
         List<Dependency> dependencies = new ArrayList<>();
-        List<Component> components = new ArrayList<>();
-        String sourceComponentId = IdGenerator.generate("pip", context.rootPath().getFileName().toString());
-
-        // Create component for the Python project
-        Component pythonProject = new Component(
-            sourceComponentId,
-            context.rootPath().getFileName().toString(),
-            ComponentType.LIBRARY,
-            PYTHON_PROJECT_DESCRIPTION,
-            PYTHON_LANGUAGE,
-            null,
-            Map.of()
-        );
-        components.add(pythonProject);
-
-        // Parse requirements.txt files
-        context.findFiles(PATTERN_REQUIREMENTS).forEach(file -> {
-            try {
-                parseRequirementsTxt(file, sourceComponentId, dependencies);
-            } catch (IOException e) {
-                log.warn("Failed to parse requirements file: {} - {}", file, e.getMessage());
-            }
-        });
-
-        // Parse pyproject.toml files
-        context.findFiles(PATTERN_PYPROJECT).forEach(file -> {
-            try {
-                parsePyprojectToml(file, sourceComponentId, dependencies);
-            } catch (IOException e) {
-                log.warn("Failed to parse pyproject.toml: {} - {}", file, e.getMessage());
-            }
-        });
-
-        // Parse setup.py files
-        context.findFiles(PATTERN_SETUP_PY).forEach(file -> {
-            try {
-                parseSetupPy(file, sourceComponentId, dependencies);
-            } catch (IOException e) {
-                log.warn("Failed to parse setup.py: {} - {}", file, e.getMessage());
-            }
-        });
-
-        // Parse Pipfile
-        context.findFiles(PATTERN_PIPFILE).forEach(file -> {
-            try {
-                parsePipfile(file, sourceComponentId, dependencies);
-            } catch (IOException e) {
-                log.warn("Failed to parse Pipfile: {} - {}", file, e.getMessage());
-            }
-        });
+        Map<Path, Component> projects = new TreeMap<>();
+        parseFiles(context, PATTERN_REQUIREMENTS, this::parseRequirementsTxt, projects, dependencies);
+        parseFiles(context, PATTERN_PYPROJECT, this::parsePyprojectToml, projects, dependencies);
+        parseFiles(context, PATTERN_SETUP_PY, this::parseSetupPy, projects, dependencies);
+        parseFiles(context, PATTERN_PIPFILE, this::parsePipfile, projects, dependencies);
+        List<Component> components = List.copyOf(projects.values());
 
         log.info("Found {} Python dependencies", dependencies.size());
 
@@ -242,6 +200,39 @@ public class PipPoetryDependencyScanner extends AbstractJacksonScanner {
             List.of(),
             List.of()
         );
+    }
+
+    /** Reads the dependencies in a file. */
+    @FunctionalInterface
+    private interface DependencyParser {
+        void parse(Path file, String sourceComponentId, List<Dependency> dependencies) throws IOException;
+    }
+
+    private void parseFiles(ScanContext context, String pattern, DependencyParser parser, Map<Path, Component> projects,
+            List<Dependency> dependencies) {
+        context.findFiles(pattern).sorted().forEach(file -> {
+            Component project = projects.computeIfAbsent(projectDirectory(file), directory -> project(context, directory));
+            try {
+                parser.parse(file, project.id(), dependencies);
+            } catch (IOException e) {
+                log.warn("Failed to parse dependencies: {} - {}", file, e.getMessage());
+            }
+        });
+    }
+
+    /** Requirements for several environments are often together in a directory inside the project. */
+    private static Path projectDirectory(Path file) {
+        Path directory = file.toAbsolutePath().normalize().getParent();
+        return directory.endsWith("requirements") ? directory.getParent() : directory;
+    }
+
+    /** Each directory with dependencies is a project, because a repository can have several services. */
+    private static Component project(ScanContext context, Path directory) {
+        Path root = context.rootPath().toAbsolutePath().normalize();
+        String path = root.relativize(directory).toString().replace('\\', '/');
+        String id = path.isEmpty() ? IdGenerator.generate("pip", root.getFileName().toString()) : IdGenerator.generate("pip", path);
+        return new Component(id, directory.getFileName().toString(), ComponentType.LIBRARY, PYTHON_PROJECT_DESCRIPTION,
+            PYTHON_LANGUAGE, directory.toString(), Map.of());
     }
 
     /**
@@ -272,7 +263,7 @@ public class PipPoetryDependencyScanner extends AbstractJacksonScanner {
             Matcher matcher = REQUIREMENTS_PATTERN.matcher(line);
             if (matcher.matches()) {
                 String packageName = matcher.group(1);
-                String versionSpec = matcher.group(3);
+                String versionSpec = matcher.group(3) == null ? POETRY_VERSION_WILDCARD : matcher.group(3);
 
                 if (packageName != null && !packageName.isEmpty()) {
                     Dependency dep = new Dependency(
@@ -509,7 +500,7 @@ public class PipPoetryDependencyScanner extends AbstractJacksonScanner {
         Matcher matcher = REQUIREMENTS_PATTERN.matcher(spec);
         if (matcher.matches()) {
             String packageName = matcher.group(1);
-            String versionSpec = matcher.group(3);
+            String versionSpec = matcher.group(3) == null ? POETRY_VERSION_WILDCARD : matcher.group(3);
 
             Dependency dep = new Dependency(
                 sourceComponentId,

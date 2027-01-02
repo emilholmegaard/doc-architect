@@ -217,7 +217,7 @@ public class BundlerDependencyScanner extends AbstractRegexScanner {
             ComponentType.SERVICE,
             "Ruby project using Bundler for dependency management",
             Technologies.RUBY,
-            null, // repository
+            gemfile.toAbsolutePath().getParent().toString(),
             Map.of() // metadata
         );
         components.add(component);

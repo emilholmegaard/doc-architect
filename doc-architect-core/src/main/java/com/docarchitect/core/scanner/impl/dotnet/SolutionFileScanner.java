@@ -159,7 +159,7 @@ public class SolutionFileScanner extends AbstractRegexScanner {
             String projectGuid = matcher.group(3);
 
             // Skip solution folders (they're not real projects)
-            if (projectPath.endsWith(".sln")) {
+            if (!projectPath.matches(".*\\.(cs|fs|vb)proj")) {
                 continue;
             }
 

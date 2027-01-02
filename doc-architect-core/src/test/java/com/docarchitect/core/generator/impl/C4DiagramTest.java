@@ -1,0 +1,87 @@
+package com.docarchitect.core.generator.impl;
+
+import com.docarchitect.core.generator.DiagramType;
+import com.docarchitect.core.generator.GeneratorConfig;
+import com.docarchitect.core.model.ArchitectureModel;
+import com.docarchitect.core.model.Component;
+import com.docarchitect.core.model.ComponentType;
+import com.docarchitect.core.model.Deployment;
+import com.docarchitect.core.model.Relationship;
+import com.docarchitect.core.model.RelationshipType;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Tests for {@link C4Diagram}.
+ */
+class C4DiagramTest {
+
+    private static final Deployment DEPLOYMENT = new Deployment(List.of(
+        new Component("web", "web", ComponentType.SERVICE, null, "React", "web", Map.of(Deployment.ENTRY_POINT, "true")),
+        new Component("orders", "orders", ComponentType.SERVICE, null, "Spring Boot", "orders", Map.of()),
+        new Component("db", "db", ComponentType.DATABASE, null, "PostgreSQL", null, Map.of()),
+        new Component("redis", "Redis", ComponentType.CACHE, null, "Redis", null, Map.of()),
+        new Component("kafka", "kafka", ComponentType.MESSAGE_BROKER, null, "Kafka", null, Map.of()),
+        new Component("stripe", "Stripe", ComponentType.EXTERNAL, null, null, null, Map.of())),
+        List.of(new Relationship("web", "orders", RelationshipType.CALLS, null, "HTTP"),
+            new Relationship("orders", "db", RelationshipType.USES, null, null),
+            new Relationship("orders", "kafka", RelationshipType.PUBLISHES, "3 events", "Kafka"),
+            new Relationship("web", "kafka", RelationshipType.SUBSCRIBES, "1 event", "Kafka"),
+            new Relationship("orders", "stripe", RelationshipType.CALLS, null, "HTTP")));
+
+    private static String generate(DiagramType type, List<Component> components, List<Relationship> relationships) {
+        ArchitectureModel model = new ArchitectureModel("Shop", "1", null, components, null, relationships, null, null, null,
+            null, DEPLOYMENT, null, null);
+        return new MermaidGenerator().generate(model, type, GeneratorConfig.defaults()).content();
+    }
+
+    private static Component part(String id, String name, String directory) {
+        return new Component(id, name, ComponentType.SERVICE, null, "Spring", directory, Map.of("fullyQualifiedName", "shop." + name));
+    }
+
+    @Test
+    void context_showsUserSystemAndExternalSystems() {
+        assertThat(generate(DiagramType.C4_CONTEXT, List.of(), List.of()))
+            .contains("user -->|Uses| system", "2 services, 1 database, 1 cache, 1 message broker",
+                "c_stripe[\"<b>Stripe</b><br/>External system\"]:::external", "system -->|HTTP| c_stripe")
+            .doesNotContain("c_orders");
+    }
+
+    @Test
+    void containers_showsWhatRunsAndHowItIsConnected() {
+        assertThat(generate(DiagramType.C4_CONTAINER, List.of(), List.of()))
+            .contains("user --> c_web", "c_web -->|HTTP| c_orders", "c_orders --> c_db", "c_orders -.->|3 events| c_kafka",
+                "c_kafka -.->|1 event| c_web", "c_db[(\"<b>db</b><br/>PostgreSQL\")]:::store", "c_redis[(\"<b>Redis</b>\")]:::store",
+                "Dashed arrows are messages.");
+    }
+
+    @Test
+    void components_showsThePartsOfEachContainer() {
+        List<Component> components = List.of(
+            new Component("p", "orders", ComponentType.SERVICE, null, "Java", "orders", Map.of()),
+            new Component("lib", "common", ComponentType.LIBRARY, null, "Java", "common", Map.of()),
+            part("a", "OrderController", "orders/src"), part("b", "OrderService", "orders/src"), part("c", "Other", "tools"));
+
+        assertThat(generate(DiagramType.C4_COMPONENT, components, List.of(
+            new Relationship("a", "b", RelationshipType.DEPENDS_ON, null, null),
+            new Relationship("p", "lib", RelationshipType.DEPENDS_ON, null, null))))
+            .contains("## orders", "<b>OrderController</b><br/>Component: Spring", "c1 --> c2", "own --> c3", "<b>common</b>")
+            .doesNotContain("## web", "Other");
+    }
+
+    @Test
+    void components_withManyParts_saysHowManyAreShown() {
+        List<Component> components = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            components.add(part("c" + i, "Class" + i, "orders"));
+        }
+
+        assertThat(generate(DiagramType.C4_COMPONENT, components, List.of())).contains("The diagram shows 40 of 50 parts.");
+        assertThat(generate(DiagramType.C4_COMPONENT, List.of(), List.of())).contains("No parts inside the services were found.");
+    }
+}

@@ -107,7 +107,7 @@ class MermaidGeneratorTest {
         assertThat(diagram.fileExtension()).isEqualTo("md");
         assertThat(diagram.content())
             .contains("```mermaid")
-            .contains("C4Context")
+            .contains("C4 Context Diagram")
             .contains("No components found");
     }
 
@@ -131,12 +131,10 @@ class MermaidGeneratorTest {
             List.of(rel), List.of(), List.of(), List.of(), null, null
         );
 
-        GeneratedDiagram diagram = generator.generate(model, DiagramType.C4_CONTEXT, config);
-
-        assertThat(diagram.content())
-            .contains("C4Context")
-            .contains("UserService")
-            .contains("Rel(");
+        assertThat(generator.generate(model, DiagramType.C4_CONTEXT, config).content())
+            .contains("<b>TestProject</b><br/>Software system<br/>2 services");
+        assertThat(generator.generate(model, DiagramType.C4_CONTAINER, config).content())
+            .contains("UserService", "c_svc1 --> c_db1");
     }
 
     @Test
@@ -155,7 +153,7 @@ class MermaidGeneratorTest {
 
         assertThat(diagram.name()).isEqualTo("c4-container");
         assertThat(diagram.content())
-            .contains("C4Container")
+            .contains("C4 Container Diagram")
             .contains("UserService")
             .contains("Spring Boot");
     }
@@ -176,8 +174,8 @@ class MermaidGeneratorTest {
 
         assertThat(diagram.name()).isEqualTo("c4-component");
         assertThat(diagram.content())
-            .contains("C4Component")
-            .contains("UserService");
+            .contains("C4 Component Diagram")
+            .contains("No parts inside the services were found");
     }
 
     @Test
@@ -485,13 +483,12 @@ class MermaidGeneratorTest {
             List.of(), List.of(), List.of(), List.of(), null, null
         );
 
-        GeneratedDiagram diagram = generator.generate(model, DiagramType.C4_CONTEXT, config);
+        GeneratedDiagram diagram = generator.generate(model, DiagramType.C4_CONTAINER, config);
 
-        // Should escape quotes and replace newlines with spaces
+        // Should escape quotes
         assertThat(diagram.content())
             .contains("User 'Service'")
-            .doesNotContain("User \"Service\"")
-            .contains("Manages users");
+            .doesNotContain("User \"Service\"");
     }
 
     /**

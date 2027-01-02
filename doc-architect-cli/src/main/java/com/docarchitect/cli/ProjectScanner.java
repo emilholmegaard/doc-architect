@@ -9,6 +9,7 @@ import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
 import com.docarchitect.core.scanner.Scanner;
 import com.docarchitect.core.scanner.ServiceDirectories;
+import com.docarchitect.core.scanner.deployment.DeploymentBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -418,8 +419,8 @@ final class ProjectScanner {
         allDataEntities.replaceAll(references::link);
         allRelationships.replaceAll(references::link);
 
-        allMessageFlows = new ServiceDirectories(projectPath, repositoryNamesByPath(config), allComponents)
-            .addServices(allMessageFlows);
+        ServiceDirectories directories = new ServiceDirectories(projectPath, repositoryNamesByPath(config), allComponents);
+        allMessageFlows = directories.addServices(allMessageFlows);
 
         InternalDependencies internalDependencies = new InternalDependencies(allComponents);
         List<Dependency> externalDependencies = new ArrayList<>();
@@ -438,6 +439,10 @@ final class ProjectScanner {
 
         // Machine-specific paths would make the saved model differ between checkouts
         allComponents = allComponents.stream().map(this::withRelativePath).toList();
+
+        Deployment deployment = DeploymentBuilder.build(createScanContext(config, null, scanResults), directories,
+            projectName(config), scanResults.values().stream().filter(ScanResult::success).map(ScanResult::deployment).toList(),
+            allComponents, allRelationships, allDependencies, allMessageFlows, allApiEndpoints);
 
         Set<String> scannedPatterns = scanners.stream()
             .filter(scanner -> scanResults.containsKey(scanner.getId()))
@@ -469,6 +474,7 @@ final class ProjectScanner {
             allDataEntities,
             scanResults.values().stream().filter(ScanResult::success)
                 .flatMap(result -> result.apiSchemas().stream()).toList(),
+            deployment,
             qualityReport,
             scannerStats
         );

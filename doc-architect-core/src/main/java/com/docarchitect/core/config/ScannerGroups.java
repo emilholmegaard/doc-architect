@@ -31,6 +31,7 @@ public final class ScannerGroups {
         // Java/JVM ecosystem
         Map.entry("java", List.of(
             "maven-dependencies",
+            "java-services",
             "gradle-dependencies",
             "java-package-dependencies",
             "java-api-schemas",
@@ -49,6 +50,7 @@ public final class ScannerGroups {
         // Python ecosystem
         Map.entry("python", List.of(
             "pip-poetry-dependencies",
+            "python-services",
             "python-package-dependencies",
             "python-api-schemas",
             "django-apps",
@@ -63,6 +65,8 @@ public final class ScannerGroups {
         // .NET ecosystem
         Map.entry("dotnet", List.of(
             "nuget-dependencies",
+            "dotnet-services",
+            "dotnet-aspire",
             "dotnet-namespace-dependencies",
             "dotnet-api-schemas",
             "dotnet-solution",
@@ -77,6 +81,7 @@ public final class ScannerGroups {
         // Go ecosystem
         Map.entry("go", List.of(
             "go-modules",
+            "go-services",
             "go-package-dependencies",
             "go-http-router",
             "go-struct",
@@ -86,6 +91,7 @@ public final class ScannerGroups {
         // Ruby ecosystem
         Map.entry("ruby", List.of(
             "bundler-dependencies",
+            "ruby-services",
             "rails-api",
             "rails-route",
             "sidekiq-jobs"
@@ -94,6 +100,7 @@ public final class ScannerGroups {
         // PHP ecosystem
         Map.entry("php", List.of(
             "composer-dependencies",
+            "php-services",
             "php-internal-dependencies",
             "laravel-api",
             "symfony-api",
@@ -104,6 +111,7 @@ public final class ScannerGroups {
         // JavaScript/TypeScript ecosystem
         Map.entry("javascript", List.of(
             "npm-dependencies",
+            "javascript-services",
             "javascript-package-dependencies",
             "express-api"
         )),
@@ -128,6 +136,12 @@ public final class ScannerGroups {
             "protobuf-schema",
             "sql-migration",
             "rest-event-flow"
+        )),
+
+        // What runs in production or development (cross-language)
+        Map.entry("deployment", List.of(
+            "docker",
+            "dotnet-aspire"
         ))
     );
 

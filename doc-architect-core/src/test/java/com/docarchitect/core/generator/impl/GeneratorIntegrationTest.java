@@ -364,14 +364,7 @@ class GeneratorIntegrationTest {
         assertThat(diagram.name()).isEqualTo("c4-context");
         assertThat(diagram.fileExtension()).isEqualTo("md");
         assertThat(diagram.content())
-            .contains("C4Context")
-            .contains("E-Commerce Platform")
-            .contains("User Service")
-            .contains("Order Service")
-            .contains("Product Service")
-            .contains("Payment Service")
-            .contains("Notification Service")
-            .contains("Inventory Service");
+            .contains("C4 Context Diagram", "E-Commerce Platform", "6 services");
     }
 
     @Test

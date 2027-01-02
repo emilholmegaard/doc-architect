@@ -5,6 +5,7 @@ import com.docarchitect.core.diff.ModelChange.Severity;
 import com.docarchitect.core.model.ApiSchema;
 import com.docarchitect.core.model.ArchitectureModel;
 import com.docarchitect.core.model.Component;
+import com.docarchitect.core.model.ComponentType;
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Dependency;
 import com.docarchitect.core.model.MessageFlow;
@@ -17,6 +18,7 @@ import com.docarchitect.core.util.EventMap;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -64,6 +66,7 @@ public final class ModelDiff {
         ModelDiff diff = new ModelDiff(baseline, current);
         diff.compareComponents();
         diff.compareRelationships();
+        diff.compareDeployments();
         diff.compareEndpoints();
         diff.compareApiSchemas();
         diff.compareEntities();
@@ -92,6 +95,34 @@ public final class ModelDiff {
 
         compareCycles(componentRelationships(baseline), componentRelationships(current));
         compareCycles(packageRelationships(baseline), packageRelationships(current));
+    }
+
+    /** Compares what runs, such as services and databases. Messages are compared as flows, with their topics. */
+    private void compareDeployments() {
+        if (baseline.deployment().isEmpty() && !baseline.components().isEmpty()) {
+            return; // Saved by a version that didn't know what runs
+        }
+        Map<String, String> containers = Stream.of(baseline, current)
+            .flatMap(model -> model.deployment().containers().stream())
+            .collect(Collectors.toMap(Component::id, Component::name, (first, second) -> second));
+        compare("Container", baseline.deployment().containers(), current.deployment().containers(),
+            container -> Severity.SIGNIFICANT, container -> Severity.BREAKING, Component::id,
+            container -> container.name() + (container.type() == ComponentType.SERVICE ? ""
+                : " (" + container.type().name().toLowerCase(Locale.ROOT).replace('_', ' ') + ")"),
+            (before, after) -> describe(
+                property("type", before.type(), after.type(), Severity.SIGNIFICANT),
+                property("technology", before.technology(), after.technology(), Severity.SIGNIFICANT)));
+        compare("Container connection", connections(baseline), connections(current),
+            relationship -> Severity.SIGNIFICANT, relationship -> Severity.SIGNIFICANT,
+            relationship -> relationship.sourceId() + " " + relationship.targetId(),
+            relationship -> containers.getOrDefault(relationship.sourceId(), relationship.sourceId()) + " → "
+                + containers.getOrDefault(relationship.targetId(), relationship.targetId()),
+            (before, after) -> List.of());
+    }
+
+    private static List<Relationship> connections(ArchitectureModel model) {
+        return model.deployment().relationships().stream().filter(relationship -> relationship.type() == RelationshipType.CALLS
+            || relationship.type() == RelationshipType.USES).toList();
     }
 
     private void compareCycles(List<Relationship> before, List<Relationship> after) {
