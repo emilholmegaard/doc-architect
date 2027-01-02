@@ -124,7 +124,7 @@ What is reported but not in the answers:
 
 - **Plane**: three paths of a library that describe the API.
 - **Tolgee**: two classes for temporary tables, and four foreign keys that are only in the Liquibase changelog.
-- **Maybe**: four foreign keys that are only in `schema.rb` or only in the code.
+- **Maybe**: four references that only the Rails models have (`belongs_to`). The answers come from the foreign keys in `schema.rb`.
 - **Robot Shop**: a link to a second version of the payment service, which has the same address in Kubernetes.
 
 `score.py` read the two parameters in `/{a}-{b}` as one. This is corrected, and changed none of the earlier results.
