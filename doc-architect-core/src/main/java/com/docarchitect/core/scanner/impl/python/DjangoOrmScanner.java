@@ -1,5 +1,6 @@
 package com.docarchitect.core.scanner.impl.python;
 
+import java.util.LinkedHashSet;
 import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.model.RelationshipType;
@@ -64,6 +65,10 @@ public class DjangoOrmScanner extends AbstractScanner {
     private static final Pattern FIELD = Pattern.compile("^(?:\\w+\\.)*(\\w+Field|\\w*ForeignKey|ParentalKey)\\s*(?:\\[[^(]*\\]\\s*)?(\\()");
     private static final Pattern NULLABLE = Pattern.compile("\\bnull\\s*=\\s*True");
     private static final Pattern PRIMARY = Pattern.compile("\\bprimary_key\\s*=\\s*True");
+    private static final Pattern UNIQUE = Pattern.compile("\\bunique\\s*=\\s*True");
+    private static final Pattern INDEXED = Pattern.compile("\\bdb_index\\s*=\\s*True");
+    private static final Pattern GROUP = Pattern.compile("\\bfields\\s*=\\s*([(\\[][^)\\]]*)");
+    private static final Pattern NAMES = Pattern.compile("[\"']-?(\\w+)[\"']");
     private static final Pattern NOT_DJANGO = Pattern.compile("from sqlalchemy[. ]|declarative_base\\(\\)|from sqlmodel import");
 
     private static final Map<String, String> SQL_TYPES = Map.ofEntries(
@@ -190,6 +195,7 @@ public class DjangoOrmScanner extends AbstractScanner {
 
         private void read(PythonClass type) {
             Map<String, DataEntity.Field> fields = new LinkedHashMap<>();
+            Set<DataEntity.Index> indexes = new LinkedHashSet<>();
             String primaryKey = null;
             for (Assignment assignment : assignments(type, new HashSet<>())) {
                 Matcher field = FIELD.matcher(assignment.value());
@@ -215,6 +221,11 @@ public class DjangoOrmScanner extends AbstractScanner {
                 }
                 fields.putIfAbsent(column, new DataEntity.Field(column, SQL_TYPES.getOrDefault(kind, kind),
                     NULLABLE.matcher(assignment.value()).find(), null));
+                if (UNIQUE.matcher(assignment.value()).find()) {
+                    indexes.add(new DataEntity.Index(List.of(column), true));
+                } else if (INDEXED.matcher(assignment.value()).find() || kind.equals("ForeignKey")) {
+                    indexes.add(new DataEntity.Index(List.of(column), false)); // Django adds one for each foreign key
+                }
                 if (PRIMARY.matcher(assignment.value()).find() && primaryKey == null) {
                     primaryKey = column;
                 }
@@ -226,10 +237,12 @@ public class DjangoOrmScanner extends AbstractScanner {
                 primaryKey = parent.map(p -> tableName(p).replace("_", "") + "_ptr_id").orElse(DEFAULT_PRIMARY_KEY);
                 columns.addFirst(new DataEntity.Field(primaryKey, "AutoField", false, null));
             }
+            addIndexes(type, fields, indexes);
             String key = primaryKey;
             parent.ifPresent(p -> relationships.add(new Relationship(type.name(), p.name(), RelationshipType.DEPENDS_ON,
                 "Foreign key: " + type.name() + "." + key + " -> " + p.name(), "Django")));
-            entities.add(new DataEntity(type.name(), tableName(type), "table", columns, primaryKey, "Django Model: " + type.name()));
+            entities.add(new DataEntity(type.name(), tableName(type), "table", columns, primaryKey, "Django Model: " + type.name(),
+                List.copyOf(indexes), null));
         }
 
         /** Returns the model that a model extends, if that one has a table too. */
@@ -275,6 +288,23 @@ public class DjangoOrmScanner extends AbstractScanner {
         private Optional<String> user() {
             return classes.stream().filter(type -> !isOption(type, "abstract")
                 && type.bases().stream().anyMatch(base -> USER_BASE.matcher(lastPart(base)).matches())).map(PythonClass::name).findFirst();
+        }
+
+        /** Reads the indexes in Meta. They name fields, and those of relations have another name in the database. */
+        private void addIndexes(PythonClass type, Map<String, DataEntity.Field> fields, Set<DataEntity.Index> indexes) {
+            option(type, "indexes").ifPresent(list -> GROUP.matcher(list).results().forEach(index -> indexes.add(index(index.group(1), false, fields))));
+            option(type, "constraints").ifPresent(list -> Pattern.compile("(?=\\b\\w+Constraint\\s*\\()").splitAsStream(list).filter(part -> part.startsWith("UniqueConstraint"))
+                .forEach(part -> GROUP.matcher(part).results().forEach(index -> indexes.add(index(index.group(1), true, fields)))));
+            option(type, "unique_together").ifPresent(list -> {
+                String groups = list.matches("(?s)[(\\[]\\s*[(\\[].*") ? list.substring(1) : list;
+                Pattern.compile("[(\\[]([^)\\]]*)").matcher(groups).results().forEach(index -> indexes.add(index(index.group(1), true, fields)));
+            });
+            indexes.removeIf(index -> index.fields().isEmpty());
+        }
+
+        private static DataEntity.Index index(String text, boolean unique, Map<String, DataEntity.Field> fields) {
+            return new DataEntity.Index(NAMES.matcher(text).results().map(name -> name.group(1))
+                .map(name -> fields.containsKey(name + "_id") ? name + "_id" : name).toList(), unique);
         }
 
         private boolean isOption(PythonClass type, String name) {

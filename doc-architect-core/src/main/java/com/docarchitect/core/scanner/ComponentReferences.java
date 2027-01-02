@@ -105,7 +105,7 @@ public final class ComponentReferences {
      */
     public DataEntity link(DataEntity entity) {
         return new DataEntity(resolve(entity.componentId()), entity.name(), entity.type(), entity.fields(),
-            entity.primaryKey(), entity.description());
+            entity.primaryKey(), entity.description(), entity.indexes(), entity.source());
     }
 
     /**

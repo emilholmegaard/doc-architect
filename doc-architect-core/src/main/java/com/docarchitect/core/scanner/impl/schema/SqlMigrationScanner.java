@@ -4,6 +4,7 @@ import com.docarchitect.core.model.DataEntity;
 import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
 
 import java.io.IOException;
@@ -165,7 +166,7 @@ public class SqlMigrationScanner extends AbstractRegexScanner {
             String name = sqlFile.getFileName().toString();
             try {
                 databases.computeIfAbsent(sqlFile.getParent(), directory -> new SqlTables())
-                    .run(name.replace(SQL_EXTENSION, ""), readFileContent(sqlFile), NUMBERED.matcher(name).matches());
+                    .run(AbstractPackageDependencyScanner.relativePath(context, sqlFile), readFileContent(sqlFile), NUMBERED.matcher(name).matches());
             } catch (IOException e) {
                 log.warn("Failed to read SQL file: {} - {}", sqlFile, e.getMessage());
             }

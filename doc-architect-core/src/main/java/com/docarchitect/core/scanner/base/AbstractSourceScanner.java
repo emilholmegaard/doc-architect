@@ -12,9 +12,11 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Base class for scanners that find endpoints or tables by reading one source file at a time.
@@ -36,6 +38,8 @@ public abstract class AbstractSourceScanner extends AbstractScanner {
         private final List<DataEntity> entities = new ArrayList<>();
         private final Map<String, String> tablesByName = new HashMap<>();
         private final List<Reference> references = new ArrayList<>();
+        private final Map<String, Set<DataEntity.Index>> indexes = new HashMap<>();
+        private String file;
 
         /**
          * Adds a REST endpoint.
@@ -63,9 +67,35 @@ public abstract class AbstractSourceScanner extends AbstractScanner {
         public void table(
             String table, String codeName, String type, List<DataEntity.Field> fields, String primaryKey, String description
         ) {
-            entities.add(new DataEntity(table, table, type, fields, primaryKey, description));
+            entities.add(new DataEntity(table, table, type, fields, primaryKey, description, List.of(), file));
             tablesByName.putIfAbsent(codeName, table);
             tablesByName.putIfAbsent(codeName.substring(codeName.lastIndexOf('.') + 1), table);
+        }
+
+        /**
+         * Says which file the next tables are in. It is set for each file that is read, and only needed when all files are read.
+         *
+         * @param path path relative to the project
+         */
+        public void in(String path) {
+            file = path;
+        }
+
+        /**
+         * Adds an index.
+         *
+         * @param table name of the table
+         * @param fields columns in order
+         * @param unique whether two rows can't have the same values
+         */
+        public void index(String table, List<String> fields, boolean unique) {
+            if (!fields.isEmpty()) {
+                indexes.computeIfAbsent(table, key -> new LinkedHashSet<>()).add(new DataEntity.Index(fields, unique));
+            }
+        }
+
+        private List<DataEntity> tables() {
+            return entities.stream().map(table -> table.withIndexes(List.copyOf(indexes.getOrDefault(table.name(), Set.of())))).toList();
         }
 
         /**
@@ -82,12 +112,13 @@ public abstract class AbstractSourceScanner extends AbstractScanner {
         /**
          * Returns the table with a name in code.
          *
-         * @param codeName name of a class, with or without its package
+         * @param codeName name of a class, with or without its package, or the name of the table itself
          * @return name of the table
          */
         public Optional<String> tableOf(String codeName) {
             String table = tablesByName.get(codeName);
-            return Optional.ofNullable(table != null ? table : tablesByName.get(codeName.substring(codeName.lastIndexOf('.') + 1)));
+            return Optional.ofNullable(table != null ? table : tablesByName.get(codeName.substring(codeName.lastIndexOf('.') + 1)))
+                .or(() -> entities.stream().map(DataEntity::name).filter(codeName::equals).findFirst());
         }
 
         private List<Relationship> relationships(String technology) {
@@ -149,15 +180,17 @@ public abstract class AbstractSourceScanner extends AbstractScanner {
             try {
                 String content = readFileContent(file);
                 if (isRelevant(content)) {
+                    findings.in(path);
                     read(path, content, findings);
                 }
             } catch (IOException e) {
                 log.debug("Failed to read {}: {}", path, e.getMessage());
             }
         }
+        findings.in(null);
         finish(findings);
         log.info("Found {} endpoints and {} tables", findings.endpoints.size(), findings.entities.size());
         return buildSuccessResult(List.of(), List.of(), findings.endpoints.stream().distinct().toList(), List.of(),
-            findings.entities, findings.relationships(technology()), List.of());
+            findings.tables(), findings.relationships(technology()), List.of());
     }
 }

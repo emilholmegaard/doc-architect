@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>Extract collection names from @Document annotation</li>
  *   <li>Detect @DBRef relationships and create Relationship records</li>
  *   <li>Handle embedded documents (fields without @DBRef)</li>
- *   <li>Convert class names to snake_case collection names</li>
+ *   <li>Name collections after the class, as Spring Data does</li>
  *   <li>Pre-filter files without MongoDB imports for performance</li>
  * </ul>
  *
@@ -107,12 +107,12 @@ class MongoDbScannerTest extends ScannerTestBase {
         // When: Scanner is executed
         ScanResult result = scanner.scan(context);
 
-        // Then: Should use snake_case conversion of class name
+        // Then: Should use the name that Spring Data gives it
         assertThat(result.success()).isTrue();
         assertThat(result.dataEntities()).hasSize(1);
 
         DataEntity entity = result.dataEntities().get(0);
-        assertThat(entity.name()).isEqualTo("data_point");
+        assertThat(entity.name()).isEqualTo("dataPoint");
         assertThat(entity.type()).isEqualTo("collection");
     }
 
@@ -193,11 +193,11 @@ class MongoDbScannerTest extends ScannerTestBase {
         assertThat(relationship.description()).isEqualTo("DBRef relationship");
         assertThat(relationship.technology()).isEqualTo("MongoDB");
 
-        // Owner field should not be included in regular fields
+        // The document stores a reference to the owner
         DataEntity entity = result.dataEntities().get(0);
         assertThat(entity.fields())
             .extracting(DataEntity.Field::name)
-            .containsExactlyInAnyOrder("id", "status");
+            .containsExactlyInAnyOrder("id", "status", "owner");
     }
 
     @Test
@@ -355,11 +355,9 @@ class MongoDbScannerTest extends ScannerTestBase {
         assertThat(entity.name()).isEqualTo("accounts");
         assertThat(entity.primaryKey()).isEqualTo("id");
 
-        // Check fields (excluding @DBRef fields)
-        assertThat(entity.fields()).hasSize(4);
         assertThat(entity.fields())
             .extracting(DataEntity.Field::name)
-            .containsExactlyInAnyOrder("id", "username", "billingAddress", "created_at");
+            .contains("id", "username", "billingAddress", "created_at").hasSize(6);
 
         // Check relationships
         assertThat(result.relationships())
@@ -553,7 +551,7 @@ class MongoDbScannerTest extends ScannerTestBase {
     }
 
     @Test
-    void scan_withCamelCaseClassName_convertsToSnakeCase() throws IOException {
+    void scan_withCamelCaseClassName_usesNameOfSpringData() throws IOException {
         // Given: Document with CamelCase name and no collection attribute
         createFile("src/main/java/com/example/UserPreference.java", """
             package com.example;
@@ -573,11 +571,11 @@ class MongoDbScannerTest extends ScannerTestBase {
         // When: Scanner is executed
         ScanResult result = scanner.scan(context);
 
-        // Then: Should convert to snake_case
+        // Then: Should use the name that Spring Data gives it
         assertThat(result.success()).isTrue();
         assertThat(result.dataEntities()).hasSize(1);
 
         DataEntity entity = result.dataEntities().get(0);
-        assertThat(entity.name()).isEqualTo("user_preference");
+        assertThat(entity.name()).isEqualTo("userPreference");
     }
 }

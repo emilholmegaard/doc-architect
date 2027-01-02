@@ -126,9 +126,17 @@ void generate_withValidInput_returnsDeterministicId() {
 - If conventions conflict, follow ADRs or most prevalent repository pattern.
 - Ask when requirements or thresholds are unclear.
 
+## Branches
+
+- One branch for each pull request, from an up-to-date `main`.
+- Delete the branch when its pull request is merged. GitHub does this for the remote branch (setting "Automatically delete head branches"); delete the local one with `git fetch --prune` and `git branch -D <branch>`.
+- Before deleting a branch by hand, check that its last commit is the one that was merged (`gh pr view <number> --json state,headRefOid`). Squash merges make `git branch --merged` miss merged branches.
+- Keep branches that have commits outside `main`, also when their pull request is closed, until their author agrees.
+
 ## Definition of Done (PRs)
 
 - Tests added/passing locally and in CI; coverage thresholds met.
 - Javadoc complete for public APIs; ADR/docs updated if architecture changes.
 - No unnecessary duplication; aligns with base classes and package structure.
 - SPI registration and discovery tests included when adding providers.
+- Branch deleted after the merge.

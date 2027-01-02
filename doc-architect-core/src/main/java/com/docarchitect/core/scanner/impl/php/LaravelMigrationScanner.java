@@ -5,6 +5,7 @@ import com.docarchitect.core.model.Relationship;
 import com.docarchitect.core.scanner.ApplicabilityStrategies;
 import com.docarchitect.core.scanner.ScanContext;
 import com.docarchitect.core.scanner.ScanResult;
+import com.docarchitect.core.scanner.base.AbstractPackageDependencyScanner;
 import com.docarchitect.core.scanner.ScannerApplicabilityStrategy;
 import com.docarchitect.core.scanner.base.AbstractRegexScanner;
 import com.docarchitect.core.scanner.impl.schema.SqlTables;
@@ -111,7 +112,7 @@ public class LaravelMigrationScanner extends AbstractRegexScanner {
                 try {
                     String content = PhpArray.withoutComments(readFileContent(file));
                     if (content.contains("Schema::")) {
-                        tables.run(file.getFileName().toString().replaceFirst("\\.php$", ""), sql(content, tablesByModel), true);
+                        tables.run(AbstractPackageDependencyScanner.relativePath(context, file), sql(content, tablesByModel), true);
                     }
                 } catch (IOException | RuntimeException e) {
                     log.warn("Failed to read migration {}: {}", file, e.toString());
@@ -148,11 +149,15 @@ public class LaravelMigrationScanner extends AbstractRegexScanner {
                 }
                 String alter = "ALTER TABLE " + table + " ";
                 switch (call.name()) {
-                    case "create" -> sql.append("CREATE TABLE ").append(table).append(" (")
-                        .append(String.join(", ", columns(code.substring(call.open(), call.close()), tablesByModel))).append(");\n");
+                    case "create" -> {
+                        String body = code.substring(call.open(), call.close());
+                        sql.append("CREATE TABLE ").append(table).append(" (").append(String.join(", ", columns(body, tablesByModel))).append(");\n");
+                        indexes(body, table, sql);
+                    }
                     case "table" -> {
                         String body = code.substring(call.open(), call.close());
                         columns(body, tablesByModel).forEach(column -> sql.append(alter).append("ADD ").append(column).append(";\n"));
+                        indexes(body, table, sql);
                         changes(body).forEach(change -> sql.append(alter).append(change).append(";\n"));
                     }
                     case "rename" -> call.text(1).ifPresent(name -> sql.append(alter).append("RENAME TO ").append(name).append(";\n"));
@@ -167,6 +172,21 @@ public class LaravelMigrationScanner extends AbstractRegexScanner {
     private static List<PhpCalls> statements(String body) {
         return BLUEPRINT.matcher(body).results().map(start -> PhpCalls.read(body, start.end()))
             .filter(calls -> !calls.calls().isEmpty()).toList();
+    }
+
+    private static void indexes(String body, String table, StringBuilder sql) {
+        for (PhpCalls calls : statements(body)) {
+            PhpCalls.Call call = calls.calls().getFirst();
+            boolean isOwn = call.name().equals("unique") || call.name().equals("index");
+            boolean isUnique = isOwn ? call.name().equals("unique") : calls.call("unique").isPresent();
+            if (!call.arguments().isEmpty() && (isOwn || isUnique || calls.call("index").isPresent())) {
+                List<String> names = TEXTS.matcher(call.arguments().getFirst()).results().map(name -> name.group(1)).toList();
+                if (!names.isEmpty()) {
+                    sql.append("CREATE ").append(isUnique ? "UNIQUE " : "").append("INDEX ON ").append(table).append(" (")
+                        .append(String.join(", ", isOwn ? names : names.subList(0, 1))).append(");\n");
+                }
+            }
+        }
     }
 
     private static List<String> changes(String body) {

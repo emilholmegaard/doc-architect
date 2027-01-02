@@ -110,3 +110,11 @@ com.docarchitect.core.scanner.impl.elixir.MixDependencyScanner
 com.docarchitect.core.scanner.impl.elixir.ElixirServiceScanner
 com.docarchitect.core.scanner.impl.elixir.PhoenixApiScanner
 com.docarchitect.core.scanner.impl.elixir.EctoSchemaScanner
+com.docarchitect.core.scanner.impl.javascript.MongooseScanner
+com.docarchitect.core.scanner.impl.javascript.SequelizeScanner
+com.docarchitect.core.scanner.impl.javascript.KnexMigrationScanner
+com.docarchitect.core.scanner.impl.python.AlembicMigrationScanner
+com.docarchitect.core.scanner.impl.python.PythonModelScanner
+com.docarchitect.core.scanner.impl.python.PyMongoScanner
+com.docarchitect.core.scanner.impl.go.EntSchemaScanner
+com.docarchitect.core.scanner.impl.dotnet.MongoCollectionScanner

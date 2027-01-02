@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,6 +29,16 @@ final class PythonClasses {
     }
 
     /**
+     * A field with a type, such as {@code email: str = Field(index=True)}.
+     *
+     * @param name variable
+     * @param type type as written
+     * @param value value as written, or an empty text
+     */
+    record Annotated(String name, String type, String value) {
+    }
+
+    /**
      * A method.
      *
      * @param name name
@@ -44,9 +55,10 @@ final class PythonClasses {
      * @param assignments assignments directly in its body, not in methods
      * @param inner classes directly in its body, such as {@code Meta}
      * @param methods methods directly in its body
+     * @param annotated fields with a type directly in its body
      */
     record PythonClass(String name, List<String> bases, List<Assignment> assignments, List<PythonClass> inner,
-                       List<Method> methods) {
+                       List<Method> methods, List<Annotated> annotated) {
     }
 
     private record Line(int indent, String text) {
@@ -88,12 +100,13 @@ final class PythonClasses {
             }
             if (type.find()) {
                 PythonClass found = new PythonClass(type.group(1), type.group(2) == null ? List.of() : bases(line.text(), type.start(2)),
-                    new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+                    new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
                 (around == null ? result : around.inner()).add(found);
                 blocks.push(new Open(line.indent(), found));
             } else if (line.text().endsWith(":")) {
                 blocks.push(new Open(line.indent(), null));
             } else if (around != null) {
+                annotated(line.text()).ifPresent(around.annotated()::add);
                 Matcher assignment = ASSIGNMENT.matcher(line.text());
                 if (assignment.find()) {
                     around.assignments().add(new Assignment(assignment.group(1), assignment.group(2).trim()));
@@ -101,6 +114,22 @@ final class PythonClasses {
             }
         }
         return result;
+    }
+
+    private static Optional<Annotated> annotated(String text) {
+        Matcher field = Pattern.compile("^(\\w+)\\s*:\\s*(?=\\S)").matcher(text);
+        if (!field.find()) {
+            return Optional.empty();
+        }
+        int depth = 0;
+        for (int i = field.end(); i < text.length(); i++) {
+            char c = text.charAt(i);
+            depth += "([{".indexOf(c) >= 0 ? 1 : ")]}".indexOf(c) >= 0 ? -1 : 0;
+            if (c == '=' && depth == 0) {
+                return Optional.of(new Annotated(field.group(1), text.substring(field.end(), i).strip(), text.substring(i + 1).strip()));
+            }
+        }
+        return Optional.of(new Annotated(field.group(1), text.substring(field.end()).strip(), ""));
     }
 
     /**

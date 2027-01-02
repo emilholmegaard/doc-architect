@@ -28,7 +28,12 @@ public final class SqlTables {
         "\\bCREATE\\s+(?:UNLOGGED\\s+|TEMP(?:ORARY)?\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?!AS\\b)" + NAME
             + "(?:\\s+(?!AS\\b)[\\w'{}]+)*\\s*(\\()"
             + "|\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?" + NAME + "\\s+([^;]+)"
-            + "|\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?([^;]+)", FLAGS);
+            + "|\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?([^;]+)"
+            + "|\\bCREATE\\s+(UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:CONCURRENTLY\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?!ON\\b)[^\\s(]+\\s+)?"
+            + "ON\\s+(?:ONLY\\s+)?" + NAME + "\\s*(?:USING\\s+\\w+\\s*)?(\\()", FLAGS);
+    private static final Pattern UNIQUE_KEY = Pattern.compile("\\bUNIQUE\\s*(?:(?:KEY|INDEX)\\s*)?(?:[\"`\\[]?\\w+[\"`\\]]?\\s*)?\\(([^)]+)\\)", FLAGS);
+    private static final Pattern PLAIN_KEY = Pattern.compile("^(?:INDEX|KEY)\\s+(?:\\S+\\s*)?\\((.+)\\)", FLAGS);
+    private static final Pattern IS_UNIQUE = Pattern.compile("\\bUNIQUE\\b", FLAGS);
     private static final Pattern TEMPORARY = Pattern.compile("^CREATE\\s+TEMP", FLAGS);
     /** Parts of a table that are not columns. {@code KEY name (column)} is an index, but {@code key VARCHAR(10)} is a column. */
     private static final Pattern NOT_A_COLUMN = Pattern.compile(
@@ -67,6 +72,7 @@ public final class SqlTables {
         private final Map<String, DataEntity.Field> fields = new LinkedHashMap<>();
         private final Set<Key> keys = new LinkedHashSet<>();
         private String primaryKey;
+        private final Set<DataEntity.Index> indexes = new LinkedHashSet<>();
 
         private Table(String source, String name) {
             this.source = source;
@@ -79,7 +85,7 @@ public final class SqlTables {
     /**
      * Runs a file.
      *
-     * @param source name of the file without extension
+     * @param source path of the file, relative to the project
      * @param content SQL
      * @param canDrop false if the file can be a script that cleans up, instead of a step in the history of the database
      */
@@ -99,6 +105,13 @@ public final class SqlTables {
                 Table table = tables.get(key(statement.group(3)));
                 if (table != null) {
                     SourceText.split(statement.group(4)).forEach(change -> alter(table, change));
+                }
+            } else if (statement.group(7) != null) {
+                Table table = tables.get(key(statement.group(7)));
+                int close = SourceText.closing(sql, statement.start(8));
+                if (table != null && close > 0) {
+                    index(table, sql.substring(statement.end(), close), statement.group(6) != null);
+                    position = close;
                 }
             } else if (canDrop) {
                 Matcher name = Pattern.compile(NAME).matcher(statement.group(5));
@@ -129,8 +142,14 @@ public final class SqlTables {
         }
         Matcher primary = PRIMARY_KEY.matcher(part);
         if (NOT_A_COLUMN.matcher(part).find()) {
+            Matcher unique = UNIQUE_KEY.matcher(part);
+            Matcher plain = PLAIN_KEY.matcher(part);
             if (primary.find()) {
                 table.primaryKey = names(primary.group(1));
+            } else if (unique.find()) {
+                index(table, unique.group(1), true);
+            } else if (plain.find()) {
+                index(table, plain.group(1), false);
             }
             return;
         }
@@ -143,9 +162,21 @@ public final class SqlTables {
         if (IS_PRIMARY.matcher(part).find()) {
             table.primaryKey = name;
         }
+        if (IS_UNIQUE.matcher(part).find()) {
+            index(table, name, true);
+        }
         Matcher reference = REFERENCES.matcher(part);
         if (reference.find()) {
             table.keys.add(new Key(name, reference.group(1), reference.group(2) == null ? "id" : names(reference.group(2)), constraint(part)));
+        }
+    }
+
+    /** Expressions such as {@code lower(email)} count as the column in them. */
+    private static void index(Table table, String columns, boolean unique) {
+        List<String> names = SourceText.split(columns).stream().map(column -> column.replaceAll("^\\(*\\s*\\w+\\s*\\(", "").replaceAll("[\"`\\[\\]()]", "").strip().split("[\\s:]")[0])
+            .filter(name -> !name.isEmpty()).toList();
+        if (!names.isEmpty()) {
+            table.indexes.add(new DataEntity.Index(names, unique));
         }
     }
 
@@ -198,8 +229,8 @@ public final class SqlTables {
      * @return one entity for each table that is left
      */
     public List<DataEntity> entities() {
-        return tables.values().stream().map(table -> new DataEntity(table.source, table.name, "table",
-            new ArrayList<>(table.fields.values()), table.primaryKey, "Database table: " + table.name)).toList();
+        return tables.values().stream().map(table -> new DataEntity(table.name, table.name, "table",
+            new ArrayList<>(table.fields.values()), table.primaryKey, "Database table: " + table.name, List.copyOf(table.indexes), table.source)).toList();
     }
 
     /**

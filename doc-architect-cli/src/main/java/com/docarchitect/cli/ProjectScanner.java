@@ -11,6 +11,7 @@ import com.docarchitect.core.scanner.Scanner;
 import com.docarchitect.core.scanner.ServiceDirectories;
 import com.docarchitect.core.scanner.deployment.DeploymentBuilder;
 import com.docarchitect.core.util.TableMerger;
+import com.docarchitect.core.util.TableReferences;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -29,7 +30,7 @@ import java.util.stream.Stream;
 final class ProjectScanner {
 
     /** Scanners that read how the database is created. */
-    private static final Set<String> SQL_SCANNERS = Set.of("sql-migration", "laravel-migration", "liquibase");
+    private static final Set<String> SQL_SCANNERS = Set.of("sql-migration", "laravel-migration", "liquibase", "knex-migration", "alembic-migration");
 
     static final String DEFAULT_CONFIG_FILE = "docarchitect.yaml";
 
@@ -449,7 +450,8 @@ final class ProjectScanner {
 
         TableMerger tables = TableMerger.merge(allDataEntities, sqlTables, allRelationships);
         allDataEntities = new ArrayList<>(tables.entities());
-        allRelationships = new ArrayList<>(tables.relationships());
+        TableReferences tableReferences = new TableReferences(allDataEntities);
+        allRelationships = new ArrayList<>(tables.relationships().stream().map(tableReferences::resolve).toList());
 
         // Deduplicate components, dependencies, etc. by unique keys
         allComponents = deduplicateByKey(allComponents, Component::id);
@@ -462,7 +464,7 @@ final class ProjectScanner {
         allDataEntities.replaceAll(references::link);
         // A table can have the same name as a service
         Set<String> tableNames = allDataEntities.stream().map(DataEntity::name).collect(java.util.stream.Collectors.toSet());
-        allRelationships.replaceAll(link -> "SQL".equals(link.technology()) && tableNames.contains(link.sourceId())
+        allRelationships.replaceAll(link -> ("SQL".equals(link.technology()) || link.description() != null && link.description().startsWith("Foreign key: ")) && tableNames.contains(link.sourceId())
             && tableNames.contains(link.targetId()) ? link : references.link(link));
 
         ServiceDirectories directories = new ServiceDirectories(projectPath, repositoryNamesByPath(config), allComponents);
@@ -481,7 +483,8 @@ final class ProjectScanner {
         allMessageFlows = deduplicateByKey(allMessageFlows, m -> m.topic() + ":" + m.publisherComponentId() + ":" + m.subscriberComponentId()
             + ":" + service(m.publishedIn()) + ":" + service(m.subscribedIn()) + ":" + m.messageType());
         allDataEntities = deduplicateByKey(allDataEntities, e -> e.componentId() + ":" + e.name());
-        allRelationships = deduplicateByKey(allRelationships, r -> r.sourceId() + ":" + r.targetId() + ":" + r.type());
+        allRelationships = deduplicateByKey(allRelationships, r -> r.sourceId() + ":" + r.targetId() + ":" + r.type()
+            + (r.description() != null && r.description().startsWith("Foreign key: ") ? r.description() : "")); // An order can have two addresses
 
         // Machine-specific paths would make the saved model differ between checkouts
         allComponents = allComponents.stream().map(this::withRelativePath).toList();

@@ -39,14 +39,14 @@ What is read today:
 
 | Language | Services | Endpoints | Data entities | Messages | Calls to other services |
 |----------|----------|-----------|---------------|----------|-------------------------|
-| Java | yes | Spring, JAX-RS, Micronaut, gRPC | JPA, MongoDB | Kafka, RabbitMQ | yes |
+| Java | yes | Spring, JAX-RS, Micronaut, gRPC | JPA, Spring Data MongoDB | Kafka, RabbitMQ | yes |
 | Kotlin | yes | Spring, Micronaut | JPA | no | no |
-| C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework | Kafka, event bus | .NET Aspire, and URLs with the name of a service |
-| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs, MongoDB | no | URLs with the name of a service |
-| Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy | Celery, Faust | URLs with the name of a service |
+| C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework with migrations, MongoDB driver | Kafka, event bus | .NET Aspire, and URLs with the name of a service |
+| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | GORM, XORM, sqlx, ent, MongoDB driver | no | URLs with the name of a service |
+| Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy, SQLModel, Alembic, Peewee, Tortoise, MongoEngine, Beanie, PyMongo | Celery, Faust | URLs with the name of a service |
 | PHP | yes | Laravel, Symfony | Eloquent, Doctrine, Laravel migrations | no | URLs with the name of a service |
 | Ruby | yes | Rails | Rails schema and models | Sidekiq | URLs with the name of a service |
-| JavaScript, TypeScript | yes | Express, NestJS, Next.js | Prisma, TypeORM, MikroORM, Drizzle, Mongoose for NestJS, MongoDB driver | no | URLs with the name of a service |
+| JavaScript, TypeScript | yes | Express, NestJS, Next.js | Prisma, TypeORM, MikroORM, Drizzle, Sequelize, Knex, Mongoose, MongoDB driver | no | URLs with the name of a service |
 | Rust | yes | Actix Web, Axum, Rocket | Diesel | no | URLs with the name of a service |
 | Elixir | yes | Phoenix | Ecto | no | URLs with the name of a service |
 | Swift, Scala, Dart and others | no | no | no | no | no |
@@ -55,6 +55,11 @@ Settings in Docker Compose, Kubernetes, `.env` files, `ENV` lines of a Dockerfil
 for every language. So do defaults in code, such as `process.env.CART_HOST || 'cart'`.
 
 Liquibase changelogs in XML, YAML and JSON are read for every language, as are SQL migrations.
+
+Every table and collection has its columns, primary key, unique keys and other indexes, references, and the file that defines it (`source`).
+Documents inside documents, owned types and embeddable classes are fields with `fields` of their own. MongoDB collections without a schema have
+the fields that the code writes or searches. Entity Framework keeps a snapshot of the database next to its migrations, which goes before the
+classes, because it also has the tables of libraries such as ASP.NET Core Identity.
 
 [ADR-030](adrs/030-routes-and-blind-spots.md) and [ADR-031](adrs/031-measure-with-open-source-systems.md) explain the choices. The
 [benchmark](https://github.com/emilholmegaard/doc-architect/tree/main/benchmark) measures the result with twelve open source systems.
@@ -202,6 +207,9 @@ Group: `python`
 | `fastapi-rest` | FastAPI REST Scanner | 50 |
 | `flask-rest` | Flask REST Scanner | 51 |
 | `sqlalchemy-entities` | SQLAlchemy Entity Scanner | 60 |
+| `alembic-migration` | Alembic Migration Scanner | 61 |
+| `python-models` | Python Model Scanner | 55 |
+| `pymongo` | PyMongo Scanner | 55 |
 | `celery-tasks` | Celery Task Scanner | 50 |
 | `faust-streaming` | Faust Stream Processing Scanner | 65 |
 
@@ -219,6 +227,7 @@ Group: `dotnet`
 | `dotnet-solution` | .NET Solution Scanner | 12 |
 | `aspnetcore-rest` | ASP.NET Core API Scanner | 50 |
 | `entity-framework` | Entity Framework Scanner | 60 |
+| `dotnet-mongodb` | C# MongoDB Scanner | 55 |
 | `grpc-service-dotnet` | gRPC Service Implementation Scanner (.NET) | 55 |
 | `dotnet-kafka-messaging` | Kafka Message Flow Scanner (.NET) | 70 |
 | `dotnet-event-bus` | .NET Event Bus Scanner | 70 |
@@ -236,6 +245,7 @@ Group: `go`
 | `go-http-router` | Go HTTP Router Scanner | 50 |
 | `go-struct` | Go Struct Scanner | 60 |
 | `go-mongodb` | Go MongoDB Scanner | 55 |
+| `ent-schema` | Ent Schema Scanner | 55 |
 | `grpc-service-go` | gRPC Service Implementation Scanner (Go) | 55 |
 
 ### Ruby
@@ -282,6 +292,9 @@ Group: `javascript`
 | `nextjs-api` | Next.js API Scanner | 55 |
 | `prisma-schema` | Prisma Schema Scanner | 55 |
 | `typescript-entities` | TypeScript Entity Scanner | 55 |
+| `mongoose` | Mongoose Scanner | 55 |
+| `sequelize` | Sequelize Scanner | 55 |
+| `knex-migration` | Knex Migration Scanner | 61 |
 | `mongodb-collections` | MongoDB Collection Scanner | 55 |
 
 ### Rust

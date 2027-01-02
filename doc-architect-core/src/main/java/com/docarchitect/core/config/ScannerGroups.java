@@ -62,6 +62,9 @@ public final class ScannerGroups {
             "fastapi-rest",
             "flask-rest",
             "sqlalchemy-entities",
+            "alembic-migration",
+            "python-models",
+            "pymongo",
             "celery-tasks",
             "faust-streaming"
         )),
@@ -76,6 +79,7 @@ public final class ScannerGroups {
             "dotnet-solution",
             "aspnetcore-rest",
             "entity-framework",
+            "dotnet-mongodb",
             "grpc-service-dotnet",
             "dotnet-kafka-messaging",
             "dotnet-event-bus",
@@ -90,6 +94,7 @@ public final class ScannerGroups {
             "go-http-router",
             "go-struct",
             "go-mongodb",
+            "ent-schema",
             "grpc-service-go"
         )),
 
@@ -127,6 +132,9 @@ public final class ScannerGroups {
             "nextjs-api",
             "prisma-schema",
             "typescript-entities",
+            "mongoose",
+            "sequelize",
+            "knex-migration",
             "mongodb-collections"
         )),
 
