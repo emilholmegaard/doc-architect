@@ -42,7 +42,7 @@ What is read today:
 | Java | yes | Spring, JAX-RS, Micronaut, gRPC | JPA, MongoDB | Kafka, RabbitMQ | yes |
 | Kotlin | yes | Spring, Micronaut | JPA | no | no |
 | C# | yes | ASP.NET Core controllers, minimal APIs, Razor Pages, gRPC | Entity Framework | Kafka, event bus | .NET Aspire, and URLs with the name of a service |
-| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs | no | URLs with the name of a service |
+| Go | yes | Gin, Echo, Chi, Gorilla Mux, Fiber, net/http, gRPC | structs, MongoDB | no | URLs with the name of a service |
 | Python | yes | FastAPI, Flask, Django REST | Django, SQLAlchemy | Celery, Faust | URLs with the name of a service |
 | PHP | yes | Laravel, Symfony | Eloquent, Doctrine, Laravel migrations | no | URLs with the name of a service |
 | Ruby | yes | Rails | Rails schema and models | Sidekiq | URLs with the name of a service |
@@ -217,6 +217,7 @@ Group: `go`
 | `go-package-dependencies` | Go Package Dependency Scanner | 80 |
 | `go-http-router` | Go HTTP Router Scanner | 50 |
 | `go-struct` | Go Struct Scanner | 60 |
+| `go-mongodb` | Go MongoDB Scanner | 55 |
 | `grpc-service-go` | gRPC Service Implementation Scanner (Go) | 55 |
 
 ### Ruby

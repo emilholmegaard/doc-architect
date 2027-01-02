@@ -50,7 +50,7 @@ class ScannerServiceLoaderTest {
      * Expected number of scanner implementations.
      * Update this constant when adding new scanners.
      */
-    private static final int EXPECTED_SCANNER_COUNT = 89;
+    private static final int EXPECTED_SCANNER_COUNT = 90;
 
     @Test
     void serviceLoader_discoversAllRegisteredScanners() {
@@ -165,6 +165,7 @@ class ScannerServiceLoaderTest {
                 "go-modules",
                 "go-http-router",
                 "go-struct",
+                "go-mongodb",
                 "grpc-service-go",
                 "express-api",
                 "django-rest",
